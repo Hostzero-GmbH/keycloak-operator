@@ -1,0 +1,5 @@
+# Artifact Hub repository metadata (https://artifacthub.io/docs/topics/repositories/).
+# Published next to the Helm chart as the OCI tag `artifacthub.io` by
+# .github/workflows/artifacthub.yaml; it proves that the publisher of the
+# Artifact Hub repository controls the registry (Verified publisher).
+repositoryID: ea5eddb7-baae-42a8-81d8-25cae9afadc4
