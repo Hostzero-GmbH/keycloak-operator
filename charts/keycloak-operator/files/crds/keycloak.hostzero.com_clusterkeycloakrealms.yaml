@@ -61,6 +61,16 @@ spec:
           spec:
             description: ClusterKeycloakRealmSpec defines the desired state of ClusterKeycloakRealm
             properties:
+              allowedNamespaces:
+                description: |-
+                  AllowedNamespaces lists the namespaces whose resources may reference this
+                  realm through clusterRealmRef. When omitted, resources in every namespace
+                  may reference it. An empty list allows no namespace.
+                items:
+                  minLength: 1
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               clusterInstanceRef:
                 description: |-
                   ClusterInstanceRef is a reference to a ClusterKeycloakInstance

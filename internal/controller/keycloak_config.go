@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -451,12 +452,36 @@ func getKeycloakClientForInstance(ctx context.Context, c client.Client, clientMa
 	return kc, instance.Status.Version, nil
 }
 
+// namespaceAllowed reports whether a resource in namespace may reference a
+// cluster-scoped resource carrying the given spec.allowedNamespaces. A nil list
+// allows every namespace; an empty one allows none.
+func namespaceAllowed(allowed *[]string, namespace string) bool {
+	return allowed == nil || slices.Contains(*allowed, namespace)
+}
+
+// checkClusterInstanceAccess rejects a reference from namespace to a
+// ClusterKeycloakInstance whose spec.allowedNamespaces does not list it.
+func checkClusterInstanceAccess(instance *keycloakv1beta1.ClusterKeycloakInstance, namespace string) error {
+	if !namespaceAllowed(instance.Spec.AllowedNamespaces, namespace) {
+		return fmt.Errorf("namespace %s is not allowed to reference ClusterKeycloakInstance %s (spec.allowedNamespaces)", namespace, instance.Name)
+	}
+	return nil
+}
+
 // getKeycloakClientForClusterInstance is the ClusterKeycloakInstance variant of
-// getKeycloakClientForInstance.
-func getKeycloakClientForClusterInstance(ctx context.Context, c client.Client, clientManager *keycloak.ClientManager, name string) (*keycloak.Client, string, error) {
+// getKeycloakClientForInstance. namespace is the namespace of the KeycloakRealm
+// carrying the clusterInstanceRef and is checked against the instance's
+// spec.allowedNamespaces; pass "" for a cluster-scoped referrer, which is not
+// restricted.
+func getKeycloakClientForClusterInstance(ctx context.Context, c client.Client, clientManager *keycloak.ClientManager, name, namespace string) (*keycloak.Client, string, error) {
 	instance := &keycloakv1beta1.ClusterKeycloakInstance{}
 	if err := c.Get(ctx, types.NamespacedName{Name: name}, instance); err != nil {
 		return nil, "", fmt.Errorf("failed to get ClusterKeycloakInstance %s: %w", name, err)
+	}
+	if namespace != "" {
+		if err := checkClusterInstanceAccess(instance, namespace); err != nil {
+			return nil, "", err
+		}
 	}
 	if !instance.Status.Ready {
 		return nil, "", fmt.Errorf("ClusterKeycloakInstance %s is not ready", name)
@@ -490,8 +515,10 @@ type RealmResolution struct {
 // Keycloak admin client, following the realm's instanceRef or
 // clusterInstanceRef. It is the single source of truth for realm reference
 // resolution: controllers must not re-implement it, so that every valid
-// reference combination is supported everywhere. namespace is the namespace of
-// the resource carrying the reference.
+// reference combination is supported everywhere, and so that
+// spec.allowedNamespaces of a ClusterKeycloakRealm or ClusterKeycloakInstance
+// is enforced for every kind. namespace is the namespace of the resource
+// carrying the reference.
 func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.ClientManager, namespace string, realmRef *keycloakv1beta1.ResourceRef, clusterRealmRef *keycloakv1beta1.ClusterResourceRef) (*RealmResolution, error) {
 	if clusterRealmRef != nil {
 		clusterRealm := &keycloakv1beta1.ClusterKeycloakRealm{}
@@ -500,6 +527,9 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 				return nil, fmt.Errorf("ClusterKeycloakRealm %s not found", clusterRealmRef.Name)
 			}
 			return nil, fmt.Errorf("failed to get ClusterKeycloakRealm %s: %w", clusterRealmRef.Name, err)
+		}
+		if !namespaceAllowed(clusterRealm.Spec.AllowedNamespaces, namespace) {
+			return nil, fmt.Errorf("namespace %s is not allowed to reference ClusterKeycloakRealm %s (spec.allowedNamespaces)", namespace, clusterRealmRef.Name)
 		}
 		if !clusterRealm.Status.Ready || clusterRealm.Status.RealmName == "" {
 			return nil, fmt.Errorf("ClusterKeycloakRealm %s is not ready", clusterRealmRef.Name)
@@ -510,7 +540,7 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 		var err error
 		switch {
 		case clusterRealm.Spec.ClusterInstanceRef != nil:
-			kc, version, err = getKeycloakClientForClusterInstance(ctx, c, clientManager, clusterRealm.Spec.ClusterInstanceRef.Name)
+			kc, version, err = getKeycloakClientForClusterInstance(ctx, c, clientManager, clusterRealm.Spec.ClusterInstanceRef.Name, "")
 		case clusterRealm.Spec.InstanceRef != nil:
 			kc, version, err = getKeycloakClientForInstance(ctx, c, clientManager, types.NamespacedName{
 				Name:      clusterRealm.Spec.InstanceRef.Name,
@@ -546,7 +576,7 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 	var err error
 	switch {
 	case realm.Spec.ClusterInstanceRef != nil:
-		kc, version, err = getKeycloakClientForClusterInstance(ctx, c, clientManager, realm.Spec.ClusterInstanceRef.Name)
+		kc, version, err = getKeycloakClientForClusterInstance(ctx, c, clientManager, realm.Spec.ClusterInstanceRef.Name, realm.Namespace)
 	case realm.Spec.InstanceRef != nil:
 		kc, version, err = getKeycloakClientForInstance(ctx, c, clientManager, types.NamespacedName{
 			Name:      realm.Spec.InstanceRef.Name,
