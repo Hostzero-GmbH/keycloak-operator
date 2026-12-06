@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-logr/logr/testr"
@@ -26,32 +27,36 @@ func TestFindExistingGroupID(t *testing.T) {
 			return
 		}
 		requests++
-		if req.Method != http.MethodGet || req.URL.Query().Get("exact") != "true" {
-			t.Errorf("unexpected group request: %s %s", req.Method, req.URL)
-		}
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case req.URL.Path == "/admin/realms/test/groups" && req.URL.Query().Get("search") == "parent":
-			_, _ = w.Write([]byte(`[{"id":"parent-id","name":"parent"}]`))
-		case req.URL.Path == "/admin/realms/test/groups/parent-id/children" && req.URL.Query().Get("search") == "child":
-			_, _ = w.Write([]byte(`[{"id":"wrong","name":"childish"},{"id":"child-id","name":"child"}]`))
+		switch req.URL.Path {
+		case "/admin/realms/test/group-by-path/parent/child":
+			_, _ = w.Write([]byte(`{"id":"child-id","name":"child","path":"/parent/child"}`))
+		case "/admin/realms/test/group-by-path/broken":
+			w.WriteHeader(http.StatusInternalServerError)
 		default:
-			_, _ = w.Write([]byte(`[]`))
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"Group path does not exist"}`))
 		}
 	}))
 	defer srv.Close()
 	kc := keycloak.NewClient(keycloak.Config{BaseURL: srv.URL, ClientID: "admin-cli", ClientSecret: "secret"}, testr.New(t))
-	path := "/parent/child"
-	id, err := findExistingGroupID(context.Background(), kc, "test", &keycloakv1beta1.ExistingGroupRef{Path: &path})
+
+	id, err := findExistingGroupID(context.Background(), kc, "test", "/parent/child")
 	if err != nil || id != "child-id" {
 		t.Fatalf("got ID %q, error %v; want child-id", id, err)
 	}
-	if requests != 2 {
-		t.Fatalf("got %d group lookups; want 2", requests)
+	if requests != 1 {
+		t.Fatalf("got %d group lookups; want 1", requests)
 	}
-	name := "missing"
-	if _, err := findExistingGroupID(context.Background(), kc, "test", &keycloakv1beta1.ExistingGroupRef{Name: &name}); err == nil {
-		t.Fatal("expected missing group to fail")
+
+	_, err = findExistingGroupID(context.Background(), kc, "test", "/missing")
+	if err == nil || !strings.Contains(err.Error(), `group "/missing" not found in realm "test"`) {
+		t.Fatalf("got error %v; want a not-found error", err)
+	}
+
+	_, err = findExistingGroupID(context.Background(), kc, "test", "/broken")
+	if err == nil || !strings.Contains(err.Error(), "failed to look up group") {
+		t.Fatalf("got error %v; want a lookup failure", err)
 	}
 }
 

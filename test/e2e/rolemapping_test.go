@@ -894,7 +894,7 @@ func TestExistingGroupRoleMappingE2E(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("external-group-mapping-%d", suffix), Namespace: testNamespace},
 		Spec: keycloakv1beta1.KeycloakRoleMappingSpec{
 			Subject: keycloakv1beta1.RoleMappingSubject{ExistingGroup: &keycloakv1beta1.ExistingGroupRef{
-				Path: &groupPath, RealmRef: &keycloakv1beta1.ResourceRef{Name: realmName},
+				Path: groupPath, RealmRef: &keycloakv1beta1.ResourceRef{Name: realmName},
 			}},
 			Role: &keycloakv1beta1.RoleDefinition{Name: "offline_access"},
 		},

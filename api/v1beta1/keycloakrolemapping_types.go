@@ -45,18 +45,12 @@ type RoleMappingSubject struct {
 }
 
 // ExistingGroupRef identifies a group already present in a Keycloak realm.
-// +kubebuilder:validation:XValidation:rule="has(self.name) != has(self.path)",message="exactly one of name or path must be set"
 // +kubebuilder:validation:XValidation:rule="has(self.realmRef) != has(self.clusterRealmRef)",message="exactly one of realmRef or clusterRealmRef must be set"
 type ExistingGroupRef struct {
-	// Name is the exact name of a top-level group.
-	// +kubebuilder:validation:MinLength=1
-	// +optional
-	Name *string `json:"name,omitempty"`
-
-	// Path is the absolute path of a group, such as /parent/child.
+	// Path is the absolute path of the group, such as /admins for a top-level
+	// group or /parent/child for a nested one.
 	// +kubebuilder:validation:Pattern=`^/[^/]+(/[^/]+)*$`
-	// +optional
-	Path *string `json:"path,omitempty"`
+	Path string `json:"path"`
 
 	// RealmRef selects a namespaced KeycloakRealm.
 	// +optional

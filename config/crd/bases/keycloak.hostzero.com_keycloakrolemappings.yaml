@@ -121,13 +121,10 @@ spec:
                         required:
                         - name
                         type: object
-                      name:
-                        description: Name is the exact name of a top-level group.
-                        minLength: 1
-                        type: string
                       path:
-                        description: Path is the absolute path of a group, such as
-                          /parent/child.
+                        description: |-
+                          Path is the absolute path of the group, such as /admins for a top-level
+                          group or /parent/child for a nested one.
                         pattern: ^/[^/]+(/[^/]+)*$
                         type: string
                       realmRef:
@@ -139,10 +136,10 @@ spec:
                         required:
                         - name
                         type: object
+                    required:
+                    - path
                     type: object
                     x-kubernetes-validations:
-                    - message: exactly one of name or path must be set
-                      rule: has(self.name) != has(self.path)
                     - message: exactly one of realmRef or clusterRealmRef must be
                         set
                       rule: has(self.realmRef) != has(self.clusterRealmRef)

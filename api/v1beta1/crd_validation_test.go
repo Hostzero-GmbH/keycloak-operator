@@ -172,28 +172,28 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 			object: &KeycloakRoleMapping{
 				ObjectMeta: metav1.ObjectMeta{Name: "mapping-inline-group", Namespace: namespace},
 				Spec: KeycloakRoleMappingSpec{
-					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Path: &groupPath, RealmRef: &ResourceRef{Name: "realm"}}},
+					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Path: groupPath, RealmRef: &ResourceRef{Name: "realm"}}},
 					Role:    &RoleDefinition{Name: "role"},
 				},
 			},
 		},
 		{
-			name: "KeycloakRoleMapping rejects two group selectors",
+			name: "KeycloakRoleMapping rejects a relative group path",
 			object: &KeycloakRoleMapping{
-				ObjectMeta: metav1.ObjectMeta{Name: "mapping-group-both", Namespace: namespace},
+				ObjectMeta: metav1.ObjectMeta{Name: "mapping-group-relative", Namespace: namespace},
 				Spec: KeycloakRoleMappingSpec{
-					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Name: &groupName, Path: &groupPath, RealmRef: &ResourceRef{Name: "realm"}}},
+					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Path: "parent/group", RealmRef: &ResourceRef{Name: "realm"}}},
 					Role:    &RoleDefinition{Name: "role"},
 				},
 			},
-			wantErrText: "exactly one of name or path must be set",
+			wantErrText: "spec.subject.existingGroup.path",
 		},
 		{
 			name: "KeycloakRoleMapping rejects group without realm",
 			object: &KeycloakRoleMapping{
 				ObjectMeta: metav1.ObjectMeta{Name: "mapping-group-no-realm", Namespace: namespace},
 				Spec: KeycloakRoleMappingSpec{
-					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Name: &groupName}},
+					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Path: groupPath}},
 					Role:    &RoleDefinition{Name: "role"},
 				},
 			},

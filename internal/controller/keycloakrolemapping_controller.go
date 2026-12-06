@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -228,7 +227,7 @@ func (r *KeycloakRoleMappingReconciler) resolveSubject(ctx context.Context, mapp
 		if err != nil {
 			return "group", "", "", nil, err
 		}
-		groupID, err := findExistingGroupID(ctx, res.Client, res.RealmName, group)
+		groupID, err := findExistingGroupID(ctx, res.Client, res.RealmName, group.Path)
 		if err != nil {
 			return "group", "", "", nil, err
 		}
@@ -256,39 +255,16 @@ func (r *KeycloakRoleMappingReconciler) resolveSubject(ctx context.Context, mapp
 	return "", "", "", nil, fmt.Errorf("no subject specified")
 }
 
-// findExistingGroupID walks each path component through direct children. This
-// avoids relying on subGroups in the realm-wide response, which Keycloak 23+
-// does not populate.
-func findExistingGroupID(ctx context.Context, kc *keycloak.Client, realmName string, ref *keycloakv1beta1.ExistingGroupRef) (string, error) {
-	var parts []string
-	if ref.Name != nil {
-		parts = []string{*ref.Name}
-	} else if ref.Path != nil {
-		parts = strings.Split(strings.TrimPrefix(*ref.Path, "/"), "/")
-	} else {
-		return "", fmt.Errorf("group name or path must be specified")
+// findExistingGroupID returns the ID of the group at the given absolute path.
+func findExistingGroupID(ctx context.Context, kc *keycloak.Client, realmName, path string) (string, error) {
+	group, err := kc.GetGroupByPath(ctx, realmName, path)
+	if err != nil && !keycloak.IsNotFound(err) {
+		return "", fmt.Errorf("failed to look up group %q: %w", path, err)
 	}
-
-	var parentID string
-	for _, name := range parts {
-		params := map[string]string{"search": name, "exact": "true"}
-		var groups []keycloak.GroupRepresentation
-		var err error
-		if parentID == "" {
-			groups, err = kc.GetGroups(ctx, realmName, params)
-		} else {
-			groups, err = kc.GetGroupChildren(ctx, realmName, parentID, params)
-		}
-		if err != nil {
-			return "", fmt.Errorf("failed to look up group %q: %w", name, err)
-		}
-		group := findTopLevelGroupByName(groups, name)
-		if group == nil || group.ID == nil || *group.ID == "" {
-			return "", fmt.Errorf("group %q not found in realm %q", name, realmName)
-		}
-		parentID = *group.ID
+	if err != nil || group.ID == nil || *group.ID == "" {
+		return "", fmt.Errorf("group %q not found in realm %q", path, realmName)
 	}
-	return parentID, nil
+	return *group.ID, nil
 }
 
 func (r *KeycloakRoleMappingReconciler) resolveRole(ctx context.Context, mapping *keycloakv1beta1.KeycloakRoleMapping, kc *keycloak.Client, realmName string) (string, string, string, error) {
