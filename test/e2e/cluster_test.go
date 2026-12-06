@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -426,4 +427,76 @@ func getOrCreateClusterInstance(t *testing.T) string {
 	require.NoError(t, err, "ClusterKeycloakInstance did not become ready")
 
 	return instanceName
+}
+
+// TestClusterRealmAllowedNamespacesE2E tests that spec.allowedNamespaces on a
+// ClusterKeycloakRealm decides which namespaces may use it via clusterRealmRef.
+func TestClusterRealmAllowedNamespacesE2E(t *testing.T) {
+	skipIfNoCluster(t)
+
+	clusterInstanceName := getOrCreateClusterInstance(t)
+
+	realmName := fmt.Sprintf("allowed-ns-realm-%d", time.Now().UnixNano())
+	clusterRealm := &keycloakv1beta1.ClusterKeycloakRealm{
+		ObjectMeta: metav1.ObjectMeta{Name: realmName},
+		Spec: keycloakv1beta1.ClusterKeycloakRealmSpec{
+			ClusterInstanceRef: &keycloakv1beta1.ClusterResourceRef{Name: clusterInstanceName},
+			RealmName:          strPtr(realmName),
+			Definition:         rawJSON(`{"enabled": true}`),
+			AllowedNamespaces:  &[]string{"some-other-namespace"},
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, clusterRealm))
+	t.Cleanup(func() {
+		k8sClient.Delete(ctx, clusterRealm)
+	})
+	require.NoError(t, wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		updated := &keycloakv1beta1.ClusterKeycloakRealm{}
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: realmName}, updated); err != nil {
+			return false, nil
+		}
+		return updated.Status.Ready, nil
+	}), "ClusterKeycloakRealm did not become ready")
+
+	clientName := fmt.Sprintf("allowed-ns-client-%d", time.Now().UnixNano())
+	clientDef := rawJSON(`{"enabled": true, "protocol": "openid-connect", "publicClient": true}`)
+	kcClient := &keycloakv1beta1.KeycloakClient{
+		ObjectMeta: metav1.ObjectMeta{Name: clientName, Namespace: testNamespace},
+		Spec: keycloakv1beta1.KeycloakClientSpec{
+			ClusterRealmRef: &keycloakv1beta1.ClusterResourceRef{Name: realmName},
+			ClientId:        strPtr(clientName),
+			Definition:      &clientDef,
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, kcClient))
+	t.Cleanup(func() {
+		k8sClient.Delete(ctx, kcClient)
+	})
+	clientKey := types.NamespacedName{Name: clientName, Namespace: testNamespace}
+
+	// The test namespace is not on the list: the client is refused.
+	require.NoError(t, wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		updated := &keycloakv1beta1.KeycloakClient{}
+		if err := k8sClient.Get(ctx, clientKey, updated); err != nil {
+			return false, nil
+		}
+		return !updated.Status.Ready && strings.Contains(updated.Status.Message, "is not allowed to reference ClusterKeycloakRealm"), nil
+	}), "KeycloakClient from a namespace that is not allowed was not refused")
+
+	// Adding the namespace to the list lets the client reconcile.
+	require.NoError(t, wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		current := &keycloakv1beta1.ClusterKeycloakRealm{}
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: realmName}, current); err != nil {
+			return false, nil
+		}
+		current.Spec.AllowedNamespaces = &[]string{"some-other-namespace", testNamespace}
+		return k8sClient.Update(ctx, current) == nil, nil
+	}), "could not update allowedNamespaces")
+	require.NoError(t, wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		updated := &keycloakv1beta1.KeycloakClient{}
+		if err := k8sClient.Get(ctx, clientKey, updated); err != nil {
+			return false, nil
+		}
+		return updated.Status.Ready, nil
+	}), "KeycloakClient did not become ready after its namespace was allowed")
 }

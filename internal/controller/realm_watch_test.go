@@ -125,4 +125,20 @@ func TestRealmReadinessChanged(t *testing.T) {
 	if !p.Update(event.UpdateEvent{ObjectOld: clusterOld, ObjectNew: clusterNew}) {
 		t.Error("cluster realm readiness flip should enqueue dependents")
 	}
+
+	restricted := func(namespaces ...string) *keycloakv1beta1.ClusterKeycloakRealm {
+		return &keycloakv1beta1.ClusterKeycloakRealm{
+			Spec:   keycloakv1beta1.ClusterKeycloakRealmSpec{AllowedNamespaces: &namespaces},
+			Status: keycloakv1beta1.ClusterKeycloakRealmStatus{Ready: true, RealmName: "r"},
+		}
+	}
+	if !p.Update(event.UpdateEvent{ObjectOld: clusterNew, ObjectNew: restricted("a")}) {
+		t.Error("adding allowedNamespaces should enqueue dependents")
+	}
+	if !p.Update(event.UpdateEvent{ObjectOld: restricted("a"), ObjectNew: restricted("a", "b")}) {
+		t.Error("changing allowedNamespaces should enqueue dependents")
+	}
+	if p.Update(event.UpdateEvent{ObjectOld: restricted("a"), ObjectNew: restricted("a")}) {
+		t.Error("unchanged allowedNamespaces should not enqueue dependents")
+	}
 }

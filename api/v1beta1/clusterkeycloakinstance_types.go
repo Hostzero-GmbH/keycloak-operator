@@ -28,6 +28,16 @@ type ClusterKeycloakInstanceSpec struct {
 	// Token contains optional token caching configuration
 	// +optional
 	Token *TokenSpec `json:"token,omitempty"`
+
+	// AllowedNamespaces lists the namespaces whose resources may reference this
+	// instance through clusterInstanceRef. When omitted, resources in every namespace may reference it. An
+	// empty list allows no namespace. The list applies to namespaced
+	// KeycloakRealms; a ClusterKeycloakRealm is cluster-scoped and is not
+	// restricted by it.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:items:MinLength=1
+	AllowedNamespaces *[]string `json:"allowedNamespaces,omitempty"`
 }
 
 // ClusterTLSSpec is the cluster-scoped equivalent of TLSSpec; namespace is
