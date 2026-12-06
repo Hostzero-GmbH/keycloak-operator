@@ -58,9 +58,9 @@ func (r *KeycloakRoleMappingReconciler) Reconcile(ctx context.Context, req ctrl.
 	}()
 
 	// Validate spec
-	if mapping.Spec.Subject.UserRef == nil && mapping.Spec.Subject.GroupRef == nil && mapping.Spec.Subject.ServiceAccountRef == nil {
+	if mapping.Spec.Subject.UserRef == nil && mapping.Spec.Subject.GroupRef == nil && mapping.Spec.Subject.ExistingGroup == nil && mapping.Spec.Subject.ServiceAccountRef == nil {
 		RecordError(controllerName, "invalid_definition")
-		return r.updateStatus(ctx, mapping, false, "InvalidSpec", "Either userRef, groupRef, or serviceAccountRef must be specified", "", "", "", "")
+		return r.updateStatus(ctx, mapping, false, "InvalidSpec", "Either userRef, groupRef, existingGroup, or serviceAccountRef must be specified", "", "", "", "")
 	}
 	if mapping.Spec.Role == nil && mapping.Spec.RoleRef == nil {
 		RecordError(controllerName, "invalid_definition")
@@ -222,6 +222,18 @@ func (r *KeycloakRoleMappingReconciler) resolveSubject(ctx context.Context, mapp
 		return "group", group.Status.GroupID, realmName, kc, nil
 	}
 
+	if group := mapping.Spec.Subject.ExistingGroup; group != nil {
+		res, err := ResolveRealm(ctx, r.Client, r.ClientManager, mapping.Namespace, group.RealmRef, group.ClusterRealmRef)
+		if err != nil {
+			return "group", "", "", nil, err
+		}
+		groupID, err := findExistingGroupID(ctx, res.Client, res.RealmName, group.Path)
+		if err != nil {
+			return "group", "", "", nil, err
+		}
+		return "group", groupID, res.RealmName, res.Client, nil
+	}
+
 	if mapping.Spec.Subject.ServiceAccountRef != nil {
 		client, kc, realmName, err := r.resolveServiceAccountSubject(ctx, mapping)
 		if err != nil {
@@ -241,6 +253,18 @@ func (r *KeycloakRoleMappingReconciler) resolveSubject(ctx context.Context, mapp
 	}
 
 	return "", "", "", nil, fmt.Errorf("no subject specified")
+}
+
+// findExistingGroupID returns the ID of the group at the given absolute path.
+func findExistingGroupID(ctx context.Context, kc *keycloak.Client, realmName, path string) (string, error) {
+	group, err := kc.GetGroupByPath(ctx, realmName, path)
+	if err != nil && !keycloak.IsNotFound(err) {
+		return "", fmt.Errorf("failed to look up group %q: %w", path, err)
+	}
+	if err != nil || group.ID == nil || *group.ID == "" {
+		return "", fmt.Errorf("group %q not found in realm %q", path, realmName)
+	}
+	return *group.ID, nil
 }
 
 func (r *KeycloakRoleMappingReconciler) resolveRole(ctx context.Context, mapping *keycloakv1beta1.KeycloakRoleMapping, kc *keycloak.Client, realmName string) (string, string, string, error) {
@@ -457,7 +481,7 @@ func (r *KeycloakRoleMappingReconciler) updateStatus(ctx context.Context, mappin
 
 // SetupWithManager sets up the controller with the Manager
 func (r *KeycloakRoleMappingReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&keycloakv1beta1.KeycloakRoleMapping{}).
 		Watches(
 			&keycloakv1beta1.KeycloakUser{},
@@ -470,8 +494,18 @@ func (r *KeycloakRoleMappingReconciler) SetupWithManager(mgr ctrl.Manager) error
 		Watches(
 			&keycloakv1beta1.KeycloakClient{},
 			handler.EnqueueRequestsFromMapFunc(r.findRoleMappingsForServiceAccountClient),
-		).
-		Complete(telemetry.WrapReconciler("KeycloakRoleMapping", r))
+		)
+	// Only existingGroup subjects name a realm directly; the other subjects
+	// reach it through a CR that is already watched above.
+	return watchRealms(b, r.Client,
+		func() client.ObjectList { return &keycloakv1beta1.KeycloakRoleMappingList{} },
+		func(o client.Object) (*keycloakv1beta1.ResourceRef, *keycloakv1beta1.ClusterResourceRef) {
+			if g := o.(*keycloakv1beta1.KeycloakRoleMapping).Spec.Subject.ExistingGroup; g != nil {
+				return g.RealmRef, g.ClusterRealmRef
+			}
+			return nil, nil
+		},
+	).Complete(telemetry.WrapReconciler("KeycloakRoleMapping", r))
 }
 
 // findRoleMappingsForUser returns reconcile requests for all role mappings referencing the given user
