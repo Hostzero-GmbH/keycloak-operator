@@ -293,7 +293,7 @@ spec:
 
 ## Notes
 
-- Exactly one of `userRef`, `groupRef`, `group`, or `serviceAccountRef` can be specified
+- Exactly one of `userRef`, `groupRef`, `existingGroup`, or `serviceAccountRef` can be specified
 - With `subject.existingGroup`, specify exactly one of `name` or `path` and exactly one of `realmRef` or `clusterRealmRef`
 - Only one of `roleRef` or `role` can be specified
 - When using `role.clientRef`, the role must be a client role, not a realm role
