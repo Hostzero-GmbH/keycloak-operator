@@ -40,7 +40,7 @@ func (r *ClusterKeycloakInstanceReconciler) Reconcile(ctx context.Context, req c
 		if errors.IsNotFound(err) {
 			// Object deleted, remove client from manager
 			r.ClientManager.RemoveClient(clusterInstanceKey(req.Name))
-			SetKeycloakConnectionStatus(req.Name, "_cluster", false)
+			KeycloakConnectionStatus.DeleteLabelValues(req.Name, "_cluster")
 			return ctrl.Result{}, nil
 		}
 		log.Error(err, "unable to fetch ClusterKeycloakInstance")
