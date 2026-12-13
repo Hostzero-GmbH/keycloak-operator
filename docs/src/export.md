@@ -359,7 +359,7 @@ EOF
 6. **Apply the exported manifests:**
 
 ```bash
-kubectl apply -f manifests/
+kubectl apply -R -f manifests/
 ```
 
 ## Command Reference
