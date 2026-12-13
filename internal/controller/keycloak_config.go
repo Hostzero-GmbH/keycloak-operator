@@ -142,34 +142,7 @@ func GetKeycloakConfigFromClusterInstance(ctx context.Context, c client.Client, 
 // baseUrl a cross-namespace ref would let its creator exfiltrate any Secret in
 // the cluster.
 func resolvePasswordGrant(ctx context.Context, c client.Client, spec *keycloakv1beta1.PasswordGrantSpec, namespace string) (string, string, error) {
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: spec.SecretRef.Name, Namespace: namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get credentials secret: %w", err)
-	}
-
-	usernameKey := spec.SecretRef.UsernameKey
-	if usernameKey == "" {
-		usernameKey = "username"
-	}
-	passwordKey := spec.SecretRef.PasswordKey
-	if passwordKey == "" {
-		passwordKey = "password"
-	}
-
-	var username string
-	if spec.Username != nil && *spec.Username != "" {
-		username = *spec.Username
-	} else if v, ok := secret.Data[usernameKey]; ok {
-		username = string(v)
-	} else {
-		return "", "", fmt.Errorf("username key %q not found in secret", usernameKey)
-	}
-
-	password, ok := secret.Data[passwordKey]
-	if !ok {
-		return "", "", fmt.Errorf("password key %q not found in secret", passwordKey)
-	}
-	return username, string(password), nil
+	return passwordGrantFromSecret(ctx, c, namespace, spec.SecretRef.Name, spec.SecretRef.UsernameKey, spec.SecretRef.PasswordKey, spec.Username)
 }
 
 // resolveClientCredentials loads the client-credentials Secret referenced by
@@ -177,67 +150,13 @@ func resolvePasswordGrant(ctx context.Context, c client.Client, spec *keycloakv1
 // inline ClientID takes precedence over the value stored under
 // SecretRef.ClientIdKey. See resolvePasswordGrant on why the namespace is fixed.
 func resolveClientCredentials(ctx context.Context, c client.Client, spec *keycloakv1beta1.ClientCredentialsSpec, namespace string) (string, string, error) {
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: spec.SecretRef.Name, Namespace: namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get client credentials secret: %w", err)
-	}
-
-	clientIdKey := spec.SecretRef.ClientIdKey
-	if clientIdKey == "" {
-		clientIdKey = "client-id"
-	}
-	clientSecretKey := spec.SecretRef.ClientSecretKey
-	if clientSecretKey == "" {
-		clientSecretKey = "client-secret"
-	}
-
-	var clientID string
-	if spec.ClientID != nil && *spec.ClientID != "" {
-		clientID = *spec.ClientID
-	} else if v, ok := secret.Data[clientIdKey]; ok {
-		clientID = string(v)
-	} else {
-		return "", "", fmt.Errorf("client id key %q not found in secret", clientIdKey)
-	}
-
-	clientSecret, ok := secret.Data[clientSecretKey]
-	if !ok {
-		return "", "", fmt.Errorf("client secret key %q not found in secret", clientSecretKey)
-	}
-	return clientID, string(clientSecret), nil
+	return clientCredentialsFromSecret(ctx, c, namespace, spec.SecretRef.Name, spec.SecretRef.ClientIdKey, spec.SecretRef.ClientSecretKey, spec.ClientID)
 }
 
 // resolveClusterPasswordGrant is the cluster-scoped variant of
 // resolvePasswordGrant; namespace is required on the SecretRef.
 func resolveClusterPasswordGrant(ctx context.Context, c client.Client, spec *keycloakv1beta1.ClusterPasswordGrantSpec) (string, string, error) {
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: spec.SecretRef.Name, Namespace: spec.SecretRef.Namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get credentials secret: %w", err)
-	}
-
-	usernameKey := spec.SecretRef.UsernameKey
-	if usernameKey == "" {
-		usernameKey = "username"
-	}
-	passwordKey := spec.SecretRef.PasswordKey
-	if passwordKey == "" {
-		passwordKey = "password"
-	}
-
-	var username string
-	if spec.Username != nil && *spec.Username != "" {
-		username = *spec.Username
-	} else if v, ok := secret.Data[usernameKey]; ok {
-		username = string(v)
-	} else {
-		return "", "", fmt.Errorf("username key %q not found in secret", usernameKey)
-	}
-
-	password, ok := secret.Data[passwordKey]
-	if !ok {
-		return "", "", fmt.Errorf("password key %q not found in secret", passwordKey)
-	}
-	return username, string(password), nil
+	return passwordGrantFromSecret(ctx, c, spec.SecretRef.Namespace, spec.SecretRef.Name, spec.SecretRef.UsernameKey, spec.SecretRef.PasswordKey, spec.Username)
 }
 
 // resolveCACert loads a PEM-encoded CA bundle from the referenced Secret or
@@ -247,19 +166,7 @@ func resolveClusterPasswordGrant(ctx context.Context, c client.Client, spec *key
 func resolveCACert(ctx context.Context, c client.Client, src *keycloakv1beta1.CACertSource, namespace string) (string, error) {
 	switch {
 	case src.SecretRef != nil:
-		key := src.SecretRef.Key
-		if key == "" {
-			key = "ca.crt"
-		}
-		secret := &corev1.Secret{}
-		if err := c.Get(ctx, types.NamespacedName{Name: src.SecretRef.Name, Namespace: namespace}, secret); err != nil {
-			return "", fmt.Errorf("failed to get caCert secret: %w", err)
-		}
-		data, ok := secret.Data[key]
-		if !ok {
-			return "", fmt.Errorf("caCert key %q not found in secret %s/%s", key, namespace, src.SecretRef.Name)
-		}
-		return string(data), nil
+		return readSecretKey(ctx, c, namespace, src.SecretRef.Name, src.SecretRef.Key, "ca.crt", "caCert secret")
 	case src.ConfigMapRef != nil:
 		key := src.ConfigMapRef.Key
 		if key == "" {
@@ -283,19 +190,7 @@ func resolveCACert(ctx context.Context, c client.Client, src *keycloakv1beta1.CA
 func resolveClusterCACert(ctx context.Context, c client.Client, src *keycloakv1beta1.ClusterCACertSource) (string, error) {
 	switch {
 	case src.SecretRef != nil:
-		key := src.SecretRef.Key
-		if key == "" {
-			key = "ca.crt"
-		}
-		secret := &corev1.Secret{}
-		if err := c.Get(ctx, types.NamespacedName{Name: src.SecretRef.Name, Namespace: src.SecretRef.Namespace}, secret); err != nil {
-			return "", fmt.Errorf("failed to get caCert secret: %w", err)
-		}
-		data, ok := secret.Data[key]
-		if !ok {
-			return "", fmt.Errorf("caCert key %q not found in secret %s/%s", key, src.SecretRef.Namespace, src.SecretRef.Name)
-		}
-		return string(data), nil
+		return readSecretKey(ctx, c, src.SecretRef.Namespace, src.SecretRef.Name, src.SecretRef.Key, "ca.crt", "caCert secret")
 	case src.ConfigMapRef != nil:
 		key := src.ConfigMapRef.Key
 		if key == "" {
@@ -318,34 +213,54 @@ func resolveClusterCACert(ctx context.Context, c client.Client, src *keycloakv1b
 // resolveClusterClientCredentials is the cluster-scoped variant of
 // resolveClientCredentials; namespace is required on the SecretRef.
 func resolveClusterClientCredentials(ctx context.Context, c client.Client, spec *keycloakv1beta1.ClusterClientCredentialsSpec) (string, string, error) {
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: spec.SecretRef.Name, Namespace: spec.SecretRef.Namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get client credentials secret: %w", err)
+	return clientCredentialsFromSecret(ctx, c, spec.SecretRef.Namespace, spec.SecretRef.Name, spec.SecretRef.ClientIdKey, spec.SecretRef.ClientSecretKey, spec.ClientID)
+}
+
+// passwordGrantFromSecret reads admin credentials from a Secret. A non-empty
+// inlineUsername takes precedence over the value stored under usernameKey.
+func passwordGrantFromSecret(ctx context.Context, c client.Client, namespace, name, usernameKey, passwordKey string, inlineUsername *string) (string, string, error) {
+	const what = "credentials secret"
+	secret, err := getReferencedSecret(ctx, c, namespace, name, what)
+	if err != nil {
+		return "", "", err
 	}
 
-	clientIdKey := spec.SecretRef.ClientIdKey
-	if clientIdKey == "" {
-		clientIdKey = "client-id"
+	var username string
+	if inlineUsername != nil && *inlineUsername != "" {
+		username = *inlineUsername
+	} else if username, err = secretValue(secret, usernameKey, "username", what); err != nil {
+		return "", "", err
 	}
-	clientSecretKey := spec.SecretRef.ClientSecretKey
-	if clientSecretKey == "" {
-		clientSecretKey = "client-secret"
+
+	password, err := secretValue(secret, passwordKey, "password", what)
+	if err != nil {
+		return "", "", err
+	}
+	return username, password, nil
+}
+
+// clientCredentialsFromSecret reads client credentials from a Secret. A
+// non-empty inlineClientID takes precedence over the value stored under
+// clientIdKey.
+func clientCredentialsFromSecret(ctx context.Context, c client.Client, namespace, name, clientIdKey, clientSecretKey string, inlineClientID *string) (string, string, error) {
+	const what = "client credentials secret"
+	secret, err := getReferencedSecret(ctx, c, namespace, name, what)
+	if err != nil {
+		return "", "", err
 	}
 
 	var clientID string
-	if spec.ClientID != nil && *spec.ClientID != "" {
-		clientID = *spec.ClientID
-	} else if v, ok := secret.Data[clientIdKey]; ok {
-		clientID = string(v)
-	} else {
-		return "", "", fmt.Errorf("client id key %q not found in secret", clientIdKey)
+	if inlineClientID != nil && *inlineClientID != "" {
+		clientID = *inlineClientID
+	} else if clientID, err = secretValue(secret, clientIdKey, "client-id", what); err != nil {
+		return "", "", err
 	}
 
-	clientSecret, ok := secret.Data[clientSecretKey]
-	if !ok {
-		return "", "", fmt.Errorf("client secret key %q not found in secret", clientSecretKey)
+	clientSecret, err := secretValue(secret, clientSecretKey, "client-secret", what)
+	if err != nil {
+		return "", "", err
 	}
-	return clientID, string(clientSecret), nil
+	return clientID, clientSecret, nil
 }
 
 // mergeIDIntoDefinition merges an ID field into a JSON definition

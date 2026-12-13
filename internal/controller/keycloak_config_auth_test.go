@@ -111,7 +111,7 @@ func TestGetKeycloakConfigFromInstance_PasswordGrant_MissingUsernameKey(t *testi
 		},
 	}
 	_, err := GetKeycloakConfigFromInstance(context.Background(), newAuthTestClient(t, secret, instance), instance)
-	if err == nil || !strings.Contains(err.Error(), "username key") {
+	if err == nil || !strings.Contains(err.Error(), `key "username" not found`) {
 		t.Fatalf("expected username-key error, got %v", err)
 	}
 }
@@ -129,7 +129,7 @@ func TestGetKeycloakConfigFromInstance_PasswordGrant_MissingPasswordKey(t *testi
 		},
 	}
 	_, err := GetKeycloakConfigFromInstance(context.Background(), newAuthTestClient(t, secret, instance), instance)
-	if err == nil || !strings.Contains(err.Error(), "password key") {
+	if err == nil || !strings.Contains(err.Error(), `key "password" not found`) {
 		t.Fatalf("expected password-key error, got %v", err)
 	}
 }
@@ -310,7 +310,7 @@ func TestGetKeycloakConfigFromInstance_ClientCredentials_MissingClientSecret(t *
 		},
 	}
 	_, err := GetKeycloakConfigFromInstance(context.Background(), newAuthTestClient(t, secret, instance), instance)
-	if err == nil || !strings.Contains(err.Error(), "client secret key") {
+	if err == nil || !strings.Contains(err.Error(), `key "client-secret" not found`) {
 		t.Fatalf("expected client-secret-key error, got %v", err)
 	}
 }
@@ -328,7 +328,7 @@ func TestGetKeycloakConfigFromInstance_ClientCredentials_MissingClientId(t *test
 		},
 	}
 	_, err := GetKeycloakConfigFromInstance(context.Background(), newAuthTestClient(t, secret, instance), instance)
-	if err == nil || !strings.Contains(err.Error(), "client id key") {
+	if err == nil || !strings.Contains(err.Error(), `key "client-id" not found`) {
 		t.Fatalf("expected client-id-key error, got %v", err)
 	}
 }
@@ -548,7 +548,7 @@ func TestGetKeycloakConfigFromInstance_TLS_CACertMissingKey(t *testing.T) {
 		},
 	}
 	_, err := GetKeycloakConfigFromInstance(context.Background(), newAuthTestClient(t, adminSecret, caSecret, instance), instance)
-	if err == nil || !strings.Contains(err.Error(), "caCert key") {
+	if err == nil || !strings.Contains(err.Error(), `key "ca.crt" not found in caCert secret`) {
 		t.Fatalf("expected caCert key error, got %v", err)
 	}
 }

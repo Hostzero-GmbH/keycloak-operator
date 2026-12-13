@@ -141,6 +141,12 @@ func (r *KeycloakComponentReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return r.updateStatus(ctx, component, false, "ConfigSecretError", err.Error(), "", componentDef.Name, componentDef.ProviderType)
 	}
 
+	for i := range component.Spec.ConfigSecretRefs {
+		if component.Spec.ConfigSecretRefs[i].UsesDeprecatedSecretName() {
+			warnDeprecatedField(ctx, component, "spec.configSecretRefs[].secretName", "spec.configSecretRefs[].name")
+			break
+		}
+	}
 	definition, err = applyConfigSecretMappings(ctx, r.Client, component.Namespace, component.Spec.ConfigSecretRefs, definition)
 	if err != nil {
 		RecordError(controllerName, "secret_error")
@@ -498,8 +504,8 @@ func (r *KeycloakComponentReconciler) findComponentsForSecret(ctx context.Contex
 		if spec.ConfigSecretRef != nil && spec.ConfigSecretRef.Name == secret.Name {
 			return true
 		}
-		for _, m := range spec.ConfigSecretRefs {
-			if m.SecretName == secret.Name {
+		for i := range spec.ConfigSecretRefs {
+			if spec.ConfigSecretRefs[i].SecretRefName() == secret.Name {
 				return true
 			}
 		}

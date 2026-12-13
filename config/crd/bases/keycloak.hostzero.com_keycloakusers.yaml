@@ -118,6 +118,23 @@ spec:
                   InitialPassword sets the initial password for the user (only on creation).
                   For managed credentials stored in a Kubernetes secret, use KeycloakUserCredential.
                 properties:
+                  secretRef:
+                    description: |-
+                      SecretRef references a Kubernetes Secret holding the password value.
+                      The Secret is only read while the user has not been created yet, so it
+                      can be deleted afterwards.
+                    properties:
+                      name:
+                        description: Name of the Kubernetes Secret
+                        type: string
+                      passwordKey:
+                        default: password
+                        description: PasswordKey is the key in the secret for the
+                          password (defaults to "password")
+                        type: string
+                    required:
+                    - name
+                    type: object
                   temporary:
                     description: Temporary indicates if the user must change password
                       on first login
@@ -125,9 +142,10 @@ spec:
                   value:
                     description: Value is the password value
                     type: string
-                required:
-                - value
                 type: object
+                x-kubernetes-validations:
+                - message: exactly one of value or secretRef must be set
+                  rule: has(self.value) != has(self.secretRef)
               initialRequiredActions:
                 description: |-
                   InitialRequiredActions lists the required actions (for example

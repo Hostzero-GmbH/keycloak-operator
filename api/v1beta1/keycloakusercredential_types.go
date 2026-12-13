@@ -16,10 +16,20 @@ type KeycloakUserCredentialSpec struct {
 }
 
 // CredentialSecretSpec defines the secret containing user credentials
+// +kubebuilder:validation:XValidation:rule="has(self.name) != has(self.secretName)",message="exactly one of name or secretName (deprecated) must be set"
 type CredentialSecretSpec struct {
-	// SecretName is the name of the Kubernetes secret
-	// +kubebuilder:validation:Required
-	SecretName string `json:"secretName"`
+	// Name of the Kubernetes Secret
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	Name string `json:"name,omitempty"`
+
+	// SecretName is the name of the Kubernetes Secret.
+	//
+	// Deprecated: use name. SecretName keeps working in v1beta1 and will be
+	// removed in the next API version.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
 
 	// Create indicates whether to create the secret if it doesn't exist
 	// +optional
@@ -42,6 +52,20 @@ type CredentialSecretSpec struct {
 	// PasswordPolicy configures password generation
 	// +optional
 	PasswordPolicy *PasswordPolicySpec `json:"passwordPolicy,omitempty"`
+}
+
+// SecretRefName returns the name of the referenced Secret: name, or the
+// deprecated secretName when name is not set.
+func (s *CredentialSecretSpec) SecretRefName() string {
+	if s.Name != "" {
+		return s.Name
+	}
+	return s.SecretName
+}
+
+// UsesDeprecatedSecretName reports whether the deprecated secretName is set.
+func (s *CredentialSecretSpec) UsesDeprecatedSecretName() bool {
+	return s.SecretName != ""
 }
 
 // PasswordPolicySpec defines password generation policy

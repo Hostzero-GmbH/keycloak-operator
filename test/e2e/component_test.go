@@ -529,8 +529,8 @@ func TestKeycloakComponentE2E(t *testing.T) {
 				RealmRef: &keycloakv1beta1.ResourceRef{Name: realmName},
 				Name:     strPtr(componentName),
 				ConfigSecretRefs: []keycloakv1beta1.ConfigSecretRefMapping{
-					{SecretName: secret.Name, Key: "tls.key", ConfigKey: "privateKey"},
-					{SecretName: secret.Name, Key: "tls.crt", ConfigKey: "certificate"},
+					{Name: secret.Name, Key: "tls.key", ConfigKey: "privateKey"},
+					{Name: secret.Name, Key: "tls.crt", ConfigKey: "certificate"},
 				},
 				Definition: rawJSON(`{
 					"providerId": "rsa",
@@ -691,7 +691,7 @@ func TestKeycloakComponentE2E(t *testing.T) {
 				RealmRef: &keycloakv1beta1.ResourceRef{Name: realmName},
 				Name:     strPtr(componentName),
 				ConfigSecretRefs: []keycloakv1beta1.ConfigSecretRefMapping{
-					{SecretName: componentName + "-missing", Key: "tls.key", ConfigKey: "privateKey"},
+					{Name: componentName + "-missing", Key: "tls.key", ConfigKey: "privateKey"},
 				},
 				Definition: rawJSON(`{
 					"providerId": "rsa",

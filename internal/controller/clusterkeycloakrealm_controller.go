@@ -279,30 +279,19 @@ func (r *ClusterKeycloakRealmReconciler) updateStatus(ctx context.Context, realm
 
 func (r *ClusterKeycloakRealmReconciler) resolveSmtpSecret(ctx context.Context, realm *keycloakv1beta1.ClusterKeycloakRealm) (string, string, error) {
 	ref := realm.Spec.SmtpSecretRef
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get SMTP secret %s/%s: %w", ref.Namespace, ref.Name, err)
+	secret, err := getReferencedSecret(ctx, r.Client, ref.Namespace, ref.Name, "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-
-	userKey := ref.UserKey
-	if userKey == "" {
-		userKey = "user"
+	user, err := secretValue(secret, ref.UserKey, "user", "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-	passwordKey := ref.PasswordKey
-	if passwordKey == "" {
-		passwordKey = "password"
+	password, err := secretValue(secret, ref.PasswordKey, "password", "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-
-	user, ok := secret.Data[userKey]
-	if !ok {
-		return "", "", fmt.Errorf("key %q not found in SMTP secret %s/%s", userKey, ref.Namespace, ref.Name)
-	}
-	password, ok := secret.Data[passwordKey]
-	if !ok {
-		return "", "", fmt.Errorf("key %q not found in SMTP secret %s/%s", passwordKey, ref.Namespace, ref.Name)
-	}
-
-	return string(user), string(password), nil
+	return user, password, nil
 }
 
 // SetupWithManager sets up the controller with the Manager

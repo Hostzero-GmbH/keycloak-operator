@@ -7,10 +7,20 @@ import (
 
 // ConfigSecretRefMapping injects one Secret key into definition.config under
 // a different key name.
+// +kubebuilder:validation:XValidation:rule="has(self.name) != has(self.secretName)",message="exactly one of name or secretName (deprecated) must be set"
 type ConfigSecretRefMapping struct {
-	// SecretName is the name of the Kubernetes Secret in the same namespace
+	// Name of the Kubernetes Secret in the same namespace
 	// +kubebuilder:validation:MinLength=1
-	SecretName string `json:"secretName"`
+	// +optional
+	Name string `json:"name,omitempty"`
+
+	// SecretName is the name of the Kubernetes Secret in the same namespace.
+	//
+	// Deprecated: use name. SecretName keeps working in v1beta1 and will be
+	// removed in the next API version.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
 
 	// Key is the key within the Secret that holds the value
 	// +kubebuilder:validation:MinLength=1
@@ -19,6 +29,20 @@ type ConfigSecretRefMapping struct {
 	// ConfigKey is the target key in definition.config
 	// +kubebuilder:validation:MinLength=1
 	ConfigKey string `json:"configKey"`
+}
+
+// SecretRefName returns the name of the referenced Secret: name, or the
+// deprecated secretName when name is not set.
+func (m *ConfigSecretRefMapping) SecretRefName() string {
+	if m.Name != "" {
+		return m.Name
+	}
+	return m.SecretName
+}
+
+// UsesDeprecatedSecretName reports whether the deprecated secretName is set.
+func (m *ConfigSecretRefMapping) UsesDeprecatedSecretName() bool {
+	return m.SecretName != ""
 }
 
 // KeycloakComponentSpec defines the desired state of KeycloakComponent
