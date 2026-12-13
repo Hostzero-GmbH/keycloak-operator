@@ -70,7 +70,7 @@ func TestKeycloakUserCredentialE2E(t *testing.T) {
 			Spec: keycloakv1beta1.KeycloakUserCredentialSpec{
 				UserRef: keycloakv1beta1.ResourceRef{Name: userName},
 				UserSecret: keycloakv1beta1.CredentialSecretSpec{
-					SecretName:  secretName,
+					Name:        secretName,
 					Create:      true,
 					UsernameKey: "username",
 					PasswordKey: "password",
@@ -182,7 +182,7 @@ func TestKeycloakUserCredentialE2E(t *testing.T) {
 			Spec: keycloakv1beta1.KeycloakUserCredentialSpec{
 				UserRef: keycloakv1beta1.ResourceRef{Name: userName},
 				UserSecret: keycloakv1beta1.CredentialSecretSpec{
-					SecretName:  secretName,
+					Name:        secretName,
 					Create:      false, // Use existing
 					UsernameKey: "username",
 					PasswordKey: "password",
@@ -262,8 +262,8 @@ func TestKeycloakUserCredentialE2E(t *testing.T) {
 			Spec: keycloakv1beta1.KeycloakUserCredentialSpec{
 				UserRef: keycloakv1beta1.ResourceRef{Name: userName},
 				UserSecret: keycloakv1beta1.CredentialSecretSpec{
-					SecretName: "non-existent-secret",
-					Create:     false,
+					Name:   "non-existent-secret",
+					Create: false,
 				},
 			},
 		}
@@ -341,8 +341,8 @@ func TestKeycloakUserCredentialCleanup(t *testing.T) {
 			Spec: keycloakv1beta1.KeycloakUserCredentialSpec{
 				UserRef: keycloakv1beta1.ResourceRef{Name: userName},
 				UserSecret: keycloakv1beta1.CredentialSecretSpec{
-					SecretName: secretName,
-					Create:     true,
+					Name:   secretName,
+					Create: true,
 				},
 			},
 		}

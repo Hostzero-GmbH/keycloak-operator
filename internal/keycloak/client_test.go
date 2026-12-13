@@ -385,6 +385,190 @@ func TestIdentityProviderMappers_PathEscaping(t *testing.T) {
 	assert.Equal(t, "/admin/realms/my-realm/identity-provider/instances/my%2Fweird%20alias/mappers", seenPath)
 }
 
+// TestOrganizationIdentityProviders_PathEscaping verifies the organization
+// identity-provider link endpoints: the organization ID and alias are
+// path-escaped, the link body is the alias as a JSON string, and the list
+// endpoint decodes identity provider representations.
+func TestOrganizationIdentityProviders_PathEscaping(t *testing.T) {
+	var (
+		seenPaths   []string
+		seenMethods []string
+		seenBody    string
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/realms/master/protocol/openid-connect/token", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"test","expires_in":300,"token_type":"Bearer"}`))
+	})
+	mux.HandleFunc("/admin/realms/my-realm/organizations/org%2F1/identity-providers", func(w http.ResponseWriter, r *http.Request) {
+		seenPaths = append(seenPaths, r.URL.EscapedPath())
+		seenMethods = append(seenMethods, r.Method)
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"alias":"my/weird alias","providerId":"oidc","enabled":true}]`))
+		case http.MethodPost:
+			body, _ := io.ReadAll(r.Body)
+			seenBody = string(body)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+	mux.HandleFunc("/admin/realms/my-realm/organizations/org%2F1/identity-providers/my%2Fweird%20alias", func(w http.ResponseWriter, r *http.Request) {
+		seenPaths = append(seenPaths, r.URL.EscapedPath())
+		seenMethods = append(seenMethods, r.Method)
+		if r.Method != http.MethodDelete {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c := newTestClient(t, srv.URL)
+	ctx := context.Background()
+
+	require.NoError(t, c.LinkIdentityProviderToOrganization(ctx, "my-realm", "org/1", "my/weird alias"))
+	assert.Equal(t, `"my/weird alias"`, seenBody, "alias must be sent as a JSON string literal")
+
+	idps, err := c.GetOrganizationIdentityProviders(ctx, "my-realm", "org/1")
+	require.NoError(t, err)
+	require.Len(t, idps, 1)
+	require.NotNil(t, idps[0].Alias)
+	assert.Equal(t, "my/weird alias", *idps[0].Alias)
+
+	require.NoError(t, c.UnlinkIdentityProviderFromOrganization(ctx, "my-realm", "org/1", "my/weird alias"))
+
+	assert.Equal(t, []string{http.MethodPost, http.MethodGet, http.MethodDelete}, seenMethods)
+	assert.Equal(t, []string{
+		"/admin/realms/my-realm/organizations/org%2F1/identity-providers",
+		"/admin/realms/my-realm/organizations/org%2F1/identity-providers",
+		"/admin/realms/my-realm/organizations/org%2F1/identity-providers/my%2Fweird%20alias",
+	}, seenPaths)
+}
+
+// TestOrganization_CreateAndUpdateSendTheRawDefinition verifies that the
+// definition reaches Keycloak byte for byte, so fields the typed
+// OrganizationRepresentation does not model (redirectUrl and whatever Keycloak
+// adds later) are not dropped, that the created ID comes from the Location
+// header, and that the organization ID is path-escaped on update.
+func TestOrganization_CreateAndUpdateSendTheRawDefinition(t *testing.T) {
+	const definition = `{"name":"acme","redirectUrl":"https://app.example.com/after","domains":[{"name":"acme.com"}]}`
+
+	var (
+		seenMethods []string
+		seenPaths   []string
+		seenBodies  []string
+	)
+	record := func(r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seenMethods = append(seenMethods, r.Method)
+		seenPaths = append(seenPaths, r.URL.EscapedPath())
+		seenBodies = append(seenBodies, string(body))
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/realms/master/protocol/openid-connect/token", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"test","expires_in":300,"token_type":"Bearer"}`))
+	})
+	mux.HandleFunc("/admin/realms/my-realm/organizations", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		w.Header().Set("Location", "/admin/realms/my-realm/organizations/new-id")
+		w.WriteHeader(http.StatusCreated)
+	})
+	mux.HandleFunc("/admin/realms/my-realm/organizations/org%2F1", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c := newTestClient(t, srv.URL)
+	ctx := context.Background()
+
+	id, err := c.CreateOrganization(ctx, "my-realm", json.RawMessage(definition))
+	require.NoError(t, err)
+	assert.Equal(t, "new-id", id)
+
+	require.NoError(t, c.UpdateOrganization(ctx, "my-realm", "org/1", json.RawMessage(definition)))
+
+	assert.Equal(t, []string{http.MethodPost, http.MethodPut}, seenMethods)
+	assert.Equal(t, []string{
+		"/admin/realms/my-realm/organizations",
+		"/admin/realms/my-realm/organizations/org%2F1",
+	}, seenPaths)
+	assert.Equal(t, []string{definition, definition}, seenBodies)
+}
+
+// TestOrganization_UpdateRequiresAnID checks that an update without an
+// organization ID fails before any request is made.
+func TestOrganization_UpdateRequiresAnID(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(`{"access_token":"test","expires_in":300,"token_type":"Bearer"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	c := newTestClient(t, srv.URL)
+
+	err := c.UpdateOrganization(context.Background(), "my-realm", "", json.RawMessage(`{"name":"acme"}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "organization ID is required")
+	assert.Zero(t, requests, "no request should be made without an ID")
+}
+
+// TestIsNotFound pins the error shape the generic CRUD helpers produce for a
+// 404 so callers can distinguish "gone" from other API failures.
+func TestIsNotFound(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/realms/master/protocol/openid-connect/token", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"test","expires_in":300,"token_type":"Bearer"}`))
+	})
+	mux.HandleFunc("/admin/realms/my-realm/organizations/missing/identity-providers", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"Organization not found"}`, http.StatusNotFound)
+	})
+	mux.HandleFunc("/admin/realms/my-realm/organizations/broken/identity-providers", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"boom"}`, http.StatusInternalServerError)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c := newTestClient(t, srv.URL)
+	_, err := c.GetOrganizationIdentityProviders(context.Background(), "my-realm", "missing")
+	require.Error(t, err)
+	assert.True(t, IsNotFound(err))
+
+	_, err = c.GetOrganizationIdentityProviders(context.Background(), "my-realm", "broken")
+	require.Error(t, err)
+	assert.False(t, IsNotFound(err))
+	assert.False(t, IsNotFound(nil))
+}
+
+// TestGetGroupByPath_PathEscaping verifies that each path segment is escaped
+// individually while the separators between nested groups are preserved.
+func TestGetGroupByPath_PathEscaping(t *testing.T) {
+	var seenPath string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/realms/master/protocol/openid-connect/token", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"test","expires_in":300,"token_type":"Bearer"}`))
+	})
+	mux.HandleFunc("/admin/realms/my-realm/group-by-path/", func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"g-1","name":"child group","path":"/parent/child group"}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c := newTestClient(t, srv.URL)
+	group, err := c.GetGroupByPath(context.Background(), "my-realm", "/parent/child group")
+	require.NoError(t, err)
+	assert.Equal(t, "/admin/realms/my-realm/group-by-path/parent/child%20group", seenPath)
+	require.NotNil(t, group.ID)
+	assert.Equal(t, "g-1", *group.ID)
+}
+
 // TestGetClients_Paginated wires the production GetClients helper end to end
 // against the fake server to prove the public API actually returns more than
 // one Keycloak page worth of results.

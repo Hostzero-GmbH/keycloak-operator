@@ -35,7 +35,7 @@ spec:
     lastName: Doe
     enabled: true
     # ... any other Keycloak user properties
-    # (must not contain realmRoles, clientRoles, or groups — see below)
+    # (must not contain realmRoles, clientRoles, groups, or requiredActions — see below)
   
   # Optional: role and group assignments (see "Roles and Groups")
   realmRoles:
@@ -47,9 +47,18 @@ spec:
     - developers
   
   # Optional: Initial password (only set on creation)
+  # Exactly one of value or secretRef must be set
   initialPassword:
     value: "temporary-password"
+    # secretRef:
+    #   name: john-doe-password
+    #   passwordKey: password  # default: password
     temporary: true  # User must change on first login
+
+  # Optional: required actions queued when the operator creates the user
+  # (see "Required Actions")
+  initialRequiredActions:
+    - VERIFY_EMAIL
 ```
 
 To manage credentials in a Kubernetes Secret (including password generation), use [KeycloakUserCredential](./keycloakusercredential.md).
@@ -123,7 +132,7 @@ spec:
   userRef:
     name: john-doe
   userSecret:
-    secretName: john-doe-password
+    name: john-doe-password
     create: true  # Generate a password and create the secret
 ```
 
@@ -175,7 +184,7 @@ spec:
       - viewer
   groups:
     - developers
-    - team-alpha
+    - /engineering/team-alpha   # nested group, referenced by full path
 ```
 
 ### Service Account User
@@ -230,9 +239,37 @@ Each field is **authoritative when set**:
 - Omitted (`nil`): the operator does not touch that category of assignments.
 - Set (even to an empty list): the operator reconciles Keycloak to exactly that set, removing anything else. For `clientRoles`, roles on clients absent from the map are also removed.
 
-Groups are matched by top-level group name. Roles and groups must already exist in the realm (e.g. via `KeycloakRole` or `KeycloakGroup`); unknown names are skipped with a log message.
+Groups are referenced by full path (e.g. `/engineering/team-alpha` for a nested group). An entry without a leading `/` is treated as a top-level group, so `developers` is the same as `/developers`. Roles and groups must already exist in the realm (e.g. via `KeycloakRole` or `KeycloakGroup`); unknown names are skipped with a log message.
 
 Because these fields are authoritative, do not combine them with `KeycloakRoleMapping` resources targeting the same user — the user's reconciler would remove the mappings again.
+
+## Required Actions
+
+`spec.initialRequiredActions` lists the required actions, such as `UPDATE_PASSWORD`, `VERIFY_EMAIL` or `CONFIGURE_TOTP`, that are queued for the user when the operator creates it:
+
+```yaml
+spec:
+  realmRef:
+    name: my-realm
+  username: johndoe
+  initialRequiredActions:
+    - UPDATE_PASSWORD
+  definition:
+    email: john.doe@example.com
+    enabled: true
+```
+
+A required action is not a setting. It is an entry in a queue, and Keycloak removes it as soon as the user has completed it. The list is therefore sent with the create request only:
+
+- It is never applied again, so a completed action does not come back.
+- Changing the list after the user exists has no effect.
+- It is not applied to a user that already exists in Keycloak when the resource is created.
+- Updates leave Keycloak's queue alone. Actions added in the Admin Console, or the `UPDATE_PASSWORD` that `initialPassword.temporary` adds, stay until the user completes them.
+- It cannot be combined with `clientRef`: the operator does not create service account users.
+
+`requiredActions` must not appear inside `spec.definition`. The operator rejects such a definition with `Ready=False` and the reason `InvalidDefinition`, and does not reconcile the user until the key is removed.
+
+> **Upgrading:** up to v0.14 the key was accepted in the definition and written to Keycloak on every reconcile, which put a completed action back and made the user repeat it at the next login. A definition that still carries the key, an empty list included, is now rejected. Move the actions to `spec.initialRequiredActions`, or drop the key. Manifests written by the export command of an earlier release contain `requiredActions` for every user and need the same change.
 
 ## Definition Properties
 
@@ -247,9 +284,8 @@ Common properties from [Keycloak UserRepresentation](https://www.keycloak.org/do
 | `enabled` | boolean | Whether user is enabled |
 | `emailVerified` | boolean | Email verified flag |
 | `attributes` | map | Custom user attributes |
-| `requiredActions` | string[] | Required actions on login |
 
-Role and group assignments (`realmRoles`, `clientRoles`, `groups`) are typed spec fields, not definition properties.
+Role and group assignments (`realmRoles`, `clientRoles`, `groups`) are typed spec fields, not definition properties. Required actions go in `spec.initialRequiredActions` (see [Required Actions](#required-actions)).
 
 ## Short Names
 
@@ -286,5 +322,7 @@ The `definition` field is optional for service account users since Keycloak crea
 ## Notes
 
 - `spec.initialPassword` is only set on user creation
+- `spec.initialPassword.secretRef` reads the password from a Secret in the same namespace as the user. While the Secret or its key is missing, the user is not created in Keycloak and reports `Ready=False` with the reason `InitialPasswordSecretError`. The Secret is not read again once the user exists, so it can be deleted afterwards
+- `spec.initialRequiredActions` is only sent when the operator creates the user
 - To manage or rotate a password declaratively, use [KeycloakUserCredential](./keycloakusercredential.md)
 - For service account users, the username is automatically set by Keycloak (format: `service-account-<client-id>`)

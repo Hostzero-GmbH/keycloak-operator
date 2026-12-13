@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	stderrors "errors"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -20,6 +22,7 @@ import (
 
 	keycloakv1beta1 "github.com/Hostzero-GmbH/keycloak-operator/api/v1beta1"
 	"github.com/Hostzero-GmbH/keycloak-operator/internal/keycloak"
+	"github.com/Hostzero-GmbH/keycloak-operator/internal/telemetry"
 )
 
 // KeycloakUserReconciler reconciles a KeycloakUser object
@@ -32,6 +35,7 @@ type KeycloakUserReconciler struct {
 // +kubebuilder:rbac:groups=keycloak.hostzero.com,resources=keycloakusers,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=keycloak.hostzero.com,resources=keycloakusers/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=keycloak.hostzero.com,resources=keycloakusers/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
 // Reconcile handles KeycloakUser reconciliation
 func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -95,15 +99,30 @@ func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return r.updateStatus(ctx, user, false, "RealmNotReady", err.Error(), "", false, "")
 	}
 
+	// The initial password is only applied while the user has no stored ID,
+	// so its Secret is only read then and may be deleted once the user exists.
+	// It is resolved before the create so that a missing Secret does not leave
+	// a user in Keycloak that never gets its password.
+	setInitialPassword := user.Spec.InitialPassword != nil && user.Status.UserID == ""
+	initialPassword := ""
+	if setInitialPassword {
+		initialPassword, err = r.resolveInitialPassword(ctx, user)
+		if err != nil {
+			RecordError(controllerName, "secret_error")
+			return r.updateStatus(ctx, user, false, "InitialPasswordSecretError", err.Error(), "", false, "")
+		}
+	}
+
 	// Parse any username in definition so resolveIdentifier can reject it; the
 	// username comes from spec.username and is injected into the definition
-	// before syncing to Keycloak. Role and group keys are probed so they can be
-	// rejected: those live in the typed spec fields.
+	// before syncing to Keycloak. Role, group and required action keys are
+	// probed so they can be rejected: those live in the typed spec fields.
 	var userDef struct {
-		Username    string          `json:"username"`
-		RealmRoles  json.RawMessage `json:"realmRoles"`
-		ClientRoles json.RawMessage `json:"clientRoles"`
-		Groups      json.RawMessage `json:"groups"`
+		Username        string          `json:"username"`
+		RealmRoles      json.RawMessage `json:"realmRoles"`
+		ClientRoles     json.RawMessage `json:"clientRoles"`
+		Groups          json.RawMessage `json:"groups"`
+		RequiredActions json.RawMessage `json:"requiredActions"`
 	}
 	var rawDef []byte
 	if user.Spec.Definition != nil {
@@ -116,6 +135,10 @@ func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 	}
 	if err := rejectRoleGroupDefinitionKeys(userDef.RealmRoles, userDef.ClientRoles, userDef.Groups); err != nil {
+		RecordError(controllerName, "invalid_definition")
+		return r.updateStatus(ctx, user, false, "InvalidDefinition", err.Error(), "", false, "")
+	}
+	if err := rejectRequiredActionsDefinitionKey(userDef.RequiredActions); err != nil {
 		RecordError(controllerName, "invalid_definition")
 		return r.updateStatus(ctx, user, false, "InvalidDefinition", err.Error(), "", false, "")
 	}
@@ -147,7 +170,7 @@ func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil || len(existingUsers) == 0 {
 		// User doesn't exist, create it
 		log.Info("creating user", "username", username, "realm", realmName)
-		userID, err = kc.CreateUser(ctx, realmName, definition)
+		userID, err = kc.CreateUser(ctx, realmName, userCreateBody(definition, user.Spec.InitialRequiredActions))
 		if err != nil {
 			RecordError(controllerName, "keycloak_api_error")
 			return r.updateStatus(ctx, user, false, "CreateFailed", fmt.Sprintf("Failed to create user: %v", err), "", false, "")
@@ -190,9 +213,9 @@ func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 
 	// Handle initial password if specified
-	if user.Spec.InitialPassword != nil && user.Status.UserID == "" {
+	if setInitialPassword {
 		// Only set password on first creation
-		if err := kc.SetPassword(ctx, realmName, userID, user.Spec.InitialPassword.Value, user.Spec.InitialPassword.Temporary); err != nil {
+		if err := kc.SetPassword(ctx, realmName, userID, initialPassword, user.Spec.InitialPassword.Temporary); err != nil {
 			log.Error(err, "failed to set initial password")
 			// Don't fail the reconciliation for password issues
 		}
@@ -248,6 +271,30 @@ func rejectRoleGroupDefinitionKeys(realmRoles, clientRoles, groups json.RawMessa
 		}
 	}
 	return nil
+}
+
+// rejectRequiredActionsDefinitionKey fails reconcile when spec.definition
+// carries requiredActions. Keycloak removes an action once the user has
+// completed it, and a user PUT that carries the key replaces the whole queue,
+// so declaring it as state puts completed actions back on every reconcile and
+// drops the ones queued elsewhere, such as the UPDATE_PASSWORD of a temporary
+// password (#169).
+func rejectRequiredActionsDefinitionKey(requiredActions json.RawMessage) error {
+	if requiredActions == nil {
+		return nil
+	}
+	return fmt.Errorf("spec.definition must not contain %q: Keycloak removes a required action once the user has completed it, so it cannot be kept as declared state; use spec.initialRequiredActions to queue actions when the user is created", "requiredActions")
+}
+
+// userCreateBody returns the body of the create request: the definition with
+// spec.initialRequiredActions added. Only the create request carries the
+// actions. A user PUT without the key leaves Keycloak's queue untouched, so an
+// update neither re-queues a completed action nor removes a pending one.
+func userCreateBody(definition json.RawMessage, initialRequiredActions []string) json.RawMessage {
+	if len(initialRequiredActions) == 0 {
+		return definition
+	}
+	return setFieldInDefinition(definition, "requiredActions", initialRequiredActions)
 }
 
 // reconcileRolesAndGroups applies the typed spec role/group fields via the
@@ -477,52 +524,58 @@ func (r *KeycloakUserReconciler) reconcileUserGroups(ctx context.Context, kc *ke
 		return fmt.Errorf("failed to get existing user groups: %w", err)
 	}
 
-	existingByName := make(map[string]string)
+	existingByID := make(map[string]string)
+	existingByPath := make(map[string]string)
 	for _, g := range existingGroups {
-		if g.Name != nil && g.ID != nil {
-			existingByName[*g.Name] = *g.ID
+		if g.ID == nil {
+			continue
 		}
-	}
-
-	allGroups, err := kc.GetGroups(ctx, realmName, nil)
-	if err != nil {
-		return fmt.Errorf("failed to list realm groups: %w", err)
-	}
-
-	groupByName := make(map[string]string)
-	for _, g := range allGroups {
-		if g.Name != nil && g.ID != nil {
-			groupByName[*g.Name] = *g.ID
+		label := *g.ID
+		if g.Name != nil {
+			label = *g.Name
 		}
+		if g.Path != nil {
+			existingByPath[*g.Path] = *g.ID
+			label = *g.Path
+		}
+		existingByID[*g.ID] = label
 	}
 
+	// Every entry is resolved as a full group path; a bare name such as "dev"
+	// refers to the top-level group "/dev".
 	want := make(map[string]bool)
-	for _, name := range groups {
-		want[name] = true
-	}
-
-	for _, name := range groups {
-		if _, joined := existingByName[name]; !joined {
-			groupID, found := groupByName[name]
-			if !found {
-				log.Info("group not found in realm, skipping", "group", name)
-				continue
-			}
-			if err := kc.AddUserToGroup(ctx, realmName, userID, groupID); err != nil {
-				log.Error(err, "failed to add user to group", "group", name)
-				continue
-			}
-			log.V(1).Info("added to group", "group", name)
+	for _, ref := range groups {
+		path := ref
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
 		}
+		if groupID, joined := existingByPath[path]; joined {
+			want[groupID] = true
+			continue
+		}
+		group, err := kc.GetGroupByPath(ctx, realmName, path)
+		if err != nil || group.ID == nil {
+			log.Info("group not found in realm, skipping", "group", path, "error", err)
+			continue
+		}
+		want[*group.ID] = true
+		if _, joined := existingByID[*group.ID]; joined {
+			continue
+		}
+		if err := kc.AddUserToGroup(ctx, realmName, userID, *group.ID); err != nil {
+			log.Error(err, "failed to add user to group", "group", path)
+			continue
+		}
+		log.V(1).Info("added to group", "group", path)
 	}
 
-	for name, groupID := range existingByName {
-		if !want[name] {
+	for groupID, label := range existingByID {
+		if !want[groupID] {
 			if err := kc.RemoveUserFromGroup(ctx, realmName, userID, groupID); err != nil {
-				log.Error(err, "failed to remove user from group", "group", name)
+				log.Error(err, "failed to remove user from group", "group", label)
 				continue
 			}
-			log.V(1).Info("removed from group", "group", name)
+			log.V(1).Info("removed from group", "group", label)
 		}
 	}
 
@@ -563,15 +616,20 @@ func (r *KeycloakUserReconciler) reconcileServiceAccountUser(ctx context.Context
 	// If a definition is provided, update the service account user with it
 	if user.Spec.Definition != nil && len(user.Spec.Definition.Raw) > 0 {
 		var defKeys struct {
-			RealmRoles  json.RawMessage `json:"realmRoles"`
-			ClientRoles json.RawMessage `json:"clientRoles"`
-			Groups      json.RawMessage `json:"groups"`
+			RealmRoles      json.RawMessage `json:"realmRoles"`
+			ClientRoles     json.RawMessage `json:"clientRoles"`
+			Groups          json.RawMessage `json:"groups"`
+			RequiredActions json.RawMessage `json:"requiredActions"`
 		}
 		if err := json.Unmarshal(user.Spec.Definition.Raw, &defKeys); err != nil {
 			RecordError(controllerName, "invalid_definition")
 			return r.updateStatus(ctx, user, false, "InvalidDefinition", fmt.Sprintf("Failed to parse user definition: %v", err), userID, true, clientUUID)
 		}
 		if err := rejectRoleGroupDefinitionKeys(defKeys.RealmRoles, defKeys.ClientRoles, defKeys.Groups); err != nil {
+			RecordError(controllerName, "invalid_definition")
+			return r.updateStatus(ctx, user, false, "InvalidDefinition", err.Error(), userID, true, clientUUID)
+		}
+		if err := rejectRequiredActionsDefinitionKey(defKeys.RequiredActions); err != nil {
 			RecordError(controllerName, "invalid_definition")
 			return r.updateStatus(ctx, user, false, "InvalidDefinition", err.Error(), userID, true, clientUUID)
 		}
@@ -667,67 +725,35 @@ func (r *KeycloakUserReconciler) updateStatus(ctx context.Context, user *keycloa
 	return writeStatusIfChanged(ctx, r.Client, user, ready)
 }
 
+// resolveInitialPassword returns the password from spec.initialPassword: the
+// inline value, or the referenced key of the Secret in the user's namespace.
+func (r *KeycloakUserReconciler) resolveInitialPassword(ctx context.Context, user *keycloakv1beta1.KeycloakUser) (string, error) {
+	ip := user.Spec.InitialPassword
+	if ip.SecretRef == nil {
+		return ip.Value, nil
+	}
+	return readSecretKey(ctx, r.Client, user.Namespace, ip.SecretRef.Name, ip.SecretRef.PasswordKey, "password", "initial password secret")
+}
+
 // SetupWithManager sets up the controller with the Manager
 func (r *KeycloakUserReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&keycloakv1beta1.KeycloakUser{}).
-		Watches(
-			&keycloakv1beta1.KeycloakRealm{},
-			handler.EnqueueRequestsFromMapFunc(r.findUsersForRealm),
-		).
-		Watches(
-			&keycloakv1beta1.ClusterKeycloakRealm{},
-			handler.EnqueueRequestsFromMapFunc(r.findUsersForClusterRealm),
-		).
 		Watches(
 			&keycloakv1beta1.KeycloakClient{},
 			handler.EnqueueRequestsFromMapFunc(r.findUsersForClient),
 		).
-		Complete(r)
-}
-
-// findUsersForRealm returns reconcile requests for all users referencing the given realm
-func (r *KeycloakUserReconciler) findUsersForRealm(ctx context.Context, obj client.Object) []reconcile.Request {
-	realm := obj.(*keycloakv1beta1.KeycloakRealm)
-	var users keycloakv1beta1.KeycloakUserList
-	if err := r.List(ctx, &users, client.InNamespace(realm.Namespace)); err != nil {
-		return nil
-	}
-
-	var requests []reconcile.Request
-	for _, user := range users.Items {
-		if user.Spec.RealmRef != nil && user.Spec.RealmRef.Name == realm.Name {
-			requests = append(requests, reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      user.Name,
-					Namespace: user.Namespace,
-				},
-			})
-		}
-	}
-	return requests
-}
-
-// findUsersForClusterRealm returns reconcile requests for all users referencing the given cluster realm
-func (r *KeycloakUserReconciler) findUsersForClusterRealm(ctx context.Context, obj client.Object) []reconcile.Request {
-	realm := obj.(*keycloakv1beta1.ClusterKeycloakRealm)
-	var users keycloakv1beta1.KeycloakUserList
-	if err := r.List(ctx, &users); err != nil {
-		return nil
-	}
-
-	var requests []reconcile.Request
-	for _, user := range users.Items {
-		if user.Spec.ClusterRealmRef != nil && user.Spec.ClusterRealmRef.Name == realm.Name {
-			requests = append(requests, reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      user.Name,
-					Namespace: user.Namespace,
-				},
-			})
-		}
-	}
-	return requests
+		Watches(
+			&corev1.Secret{},
+			handler.EnqueueRequestsFromMapFunc(r.findUsersForInitialPasswordSecret),
+		)
+	return watchRealms(b, r.Client,
+		func() client.ObjectList { return &keycloakv1beta1.KeycloakUserList{} },
+		func(o client.Object) (*keycloakv1beta1.ResourceRef, *keycloakv1beta1.ClusterResourceRef) {
+			u := o.(*keycloakv1beta1.KeycloakUser)
+			return u.Spec.RealmRef, u.Spec.ClusterRealmRef
+		},
+	).Complete(telemetry.WrapReconciler("KeycloakUser", r))
 }
 
 // findUsersForClient returns reconcile requests for all users referencing the given client (service accounts)
@@ -750,4 +776,16 @@ func (r *KeycloakUserReconciler) findUsersForClient(ctx context.Context, obj cli
 		}
 	}
 	return requests
+}
+
+// findUsersForInitialPasswordSecret maps a Secret to the KeycloakUsers that
+// still need it: those whose initialPassword.secretRef names it and that have
+// not been created yet.
+func (r *KeycloakUserReconciler) findUsersForInitialPasswordSecret(ctx context.Context, obj client.Object) []reconcile.Request {
+	secret := obj.(*corev1.Secret)
+	return findReferencingSecret(ctx, r.Client, secret, &keycloakv1beta1.KeycloakUserList{}, func(o client.Object) bool {
+		user := o.(*keycloakv1beta1.KeycloakUser)
+		ip := user.Spec.InitialPassword
+		return user.Status.UserID == "" && ip != nil && ip.SecretRef != nil && ip.SecretRef.Name == secret.Name
+	})
 }

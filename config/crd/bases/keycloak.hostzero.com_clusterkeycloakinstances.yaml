@@ -64,6 +64,18 @@ spec:
               It mirrors KeycloakInstanceSpec but is cluster-scoped: secret references must
               specify a namespace explicitly.
             properties:
+              allowedNamespaces:
+                description: |-
+                  AllowedNamespaces lists the namespaces whose resources may reference this
+                  instance through clusterInstanceRef. When omitted, resources in every namespace may reference it. An
+                  empty list allows no namespace. The list applies to namespaced
+                  KeycloakRealms; a ClusterKeycloakRealm is cluster-scoped and is not
+                  restricted by it.
+                items:
+                  minLength: 1
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               auth:
                 description: |-
                   Auth selects how the operator authenticates to Keycloak.

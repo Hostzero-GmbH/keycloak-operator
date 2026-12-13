@@ -19,6 +19,7 @@ import (
 
 	keycloakv1beta1 "github.com/Hostzero-GmbH/keycloak-operator/api/v1beta1"
 	"github.com/Hostzero-GmbH/keycloak-operator/internal/keycloak"
+	"github.com/Hostzero-GmbH/keycloak-operator/internal/telemetry"
 )
 
 // KeycloakRealmReconciler reconciles a KeycloakRealm object
@@ -106,6 +107,15 @@ func (r *KeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 	}
 
+	// Nested collections (clients, flows, components, ...) have their own CRDs.
+	// Keycloak imports them only at realm creation and ignores them on the
+	// realm PUT, so accepting them here would be a second home that never
+	// updates and never settles in drift detection (#172).
+	if err := rejectRealmNestedCollections(realm.Spec.Definition.Raw); err != nil {
+		RecordError(controllerName, "unsupported_definition_field")
+		return r.updateStatus(ctx, realm, false, UnsupportedDefinitionFieldReason, err.Error(), instanceRef)
+	}
+
 	realmName, err := resolveIdentifier("realmName", realm.Spec.RealmName, realmDef.Realm)
 	if err != nil {
 		RecordError(controllerName, "invalid_identifier")
@@ -131,8 +141,16 @@ func (r *KeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		definition = mergeSmtpCredentials(definition, smtpUser, smtpPassword)
 	}
 
+	// Hash of the full desired definition. Stored in status only after the
+	// full (non-stripped) definition was applied: realmDefinitionsMatch cannot
+	// see changes to the masked smtpServer.password, so a hash mismatch is
+	// what forces the PUT after an SMTP password rotation (#143). Deferred
+	// flow-binding paths intentionally leave the hash stale so the retry
+	// forces the full PUT.
+	desiredHash := definitionHash(definition)
+
 	// Check if realm exists
-	existingRealm, err := kc.GetRealm(ctx, realmName)
+	currentRaw, err := kc.GetRealmRaw(ctx, realmName)
 	if err != nil {
 		// Realm doesn't exist, create it
 		log.Info("creating realm", "realm", realmName)
@@ -142,32 +160,27 @@ func (r *KeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			return r.updateStatus(ctx, realm, false, "CreateFailed", fmt.Sprintf("Failed to create realm: %v", err), instanceRef)
 		}
 		log.Info("realm created successfully", "realm", realmName)
+		if !flowBindingsDeferred {
+			realm.Status.LastAppliedDefinitionHash = desiredHash
+		}
 		if flowBindingsDeferred {
 			log.Info("deferred realm authentication flow bindings until referenced flows exist", "realm", realmName)
-			realm.Status.ResourcePath = fmt.Sprintf("/admin/realms/%s", realmName)
-			result, statusErr := r.updateStatus(ctx, realm, true, "Ready", "Realm synchronized; authentication flow bindings will be retried after referenced flows exist", instanceRef)
-			if statusErr != nil {
-				return result, statusErr
-			}
-			result.RequeueAfter = ErrorRequeueDelay
-			return result, nil
+			return r.updateStatusFlowBindingsDeferred(ctx, realm, realmName, instanceRef)
 		}
 	} else {
 		// Realm exists — check if update is needed (drift-detection)
-		definition = mergeIDIntoDefinition(definition, existingRealm.ID)
+		definition = mergeIDIntoDefinition(definition, idFromRaw(currentRaw))
+		definition = preserveRealmFieldsResetOnUpdate(definition, currentRaw)
 
-		// Fetch current state from Keycloak for drift detection
-		currentRaw, fetchErr := kc.GetRealmRaw(ctx, realmName)
-
-		needsUpdate := true
-		if fetchErr != nil {
-			log.Error(fetchErr, "failed to fetch current realm state, falling through to update")
-		} else if currentRaw != nil {
+		hashChanged := desiredHash != realm.Status.LastAppliedDefinitionHash
+		needsUpdate := hashChanged
+		if !needsUpdate {
 			needsUpdate = !realmDefinitionsMatch(definition, currentRaw)
 		}
 
 		if needsUpdate {
-			log.Info("updating realm", "realm", realmName)
+			driftKeys, _ := realmDriftKeys(definition, currentRaw)
+			log.Info("updating realm", withDriftKeys(driftKeys, "realm", realmName, "definitionHashChanged", hashChanged)...)
 			if err := kc.UpdateRealm(ctx, realmName, definition); err != nil {
 				// If the realm references authentication flows that don't exist yet
 				// (managed by separate KeycloakAuthenticationFlow CRs that haven't been
@@ -183,14 +196,9 @@ func (r *KeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 					RecordError(controllerName, "keycloak_api_error")
 					return r.updateStatus(ctx, realm, false, "UpdateFailed", fmt.Sprintf("Failed to update realm: %v", err), instanceRef)
 				}
-				realm.Status.ResourcePath = fmt.Sprintf("/admin/realms/%s", realmName)
-				result, statusErr := r.updateStatus(ctx, realm, true, "Ready", "Realm synchronized; authentication flow bindings will be retried after referenced flows exist", instanceRef)
-				if statusErr != nil {
-					return result, statusErr
-				}
-				result.RequeueAfter = ErrorRequeueDelay
-				return result, nil
+				return r.updateStatusFlowBindingsDeferred(ctx, realm, realmName, instanceRef)
 			}
+			realm.Status.LastAppliedDefinitionHash = desiredHash
 			log.Info("realm updated successfully", "realm", realmName)
 		} else {
 			log.V(1).Info("realm already in sync, skipping update", "realm", realmName)
@@ -211,6 +219,10 @@ func (r *KeycloakRealmReconciler) getKeycloakClient(ctx context.Context, realm *
 		instance := &keycloakv1beta1.ClusterKeycloakInstance{}
 		if err := r.Get(ctx, types.NamespacedName{Name: realm.Spec.ClusterInstanceRef.Name}, instance); err != nil {
 			return nil, instanceRef, fmt.Errorf("failed to get ClusterKeycloakInstance %s: %w", realm.Spec.ClusterInstanceRef.Name, err)
+		}
+
+		if err := checkClusterInstanceAccess(instance, realm.Namespace); err != nil {
+			return nil, instanceRef, err
 		}
 
 		if !instance.Status.Ready {
@@ -280,6 +292,24 @@ func (r *KeycloakRealmReconciler) deleteRealm(ctx context.Context, realm *keyclo
 	return kc.DeleteRealm(ctx, realmName)
 }
 
+// FlowBindingsDeferredReason is the status reason while the realm exists in
+// Keycloak but its authentication flow bindings have been stripped because a
+// referenced flow does not exist yet.
+const FlowBindingsDeferredReason = "FlowBindingsDeferred"
+
+// updateStatusFlowBindingsDeferred keeps the realm Ready (dependents, including
+// the referenced flows, must be able to reconcile) but exposes the pending
+// bindings via the status reason, and schedules a short retry.
+func (r *KeycloakRealmReconciler) updateStatusFlowBindingsDeferred(ctx context.Context, realm *keycloakv1beta1.KeycloakRealm, realmName string, instanceRef *keycloakv1beta1.InstanceRef) (ctrl.Result, error) {
+	realm.Status.ResourcePath = fmt.Sprintf("/admin/realms/%s", realmName)
+	result, err := r.updateStatus(ctx, realm, true, FlowBindingsDeferredReason, "Realm synchronized; authentication flow bindings will be retried after referenced flows exist", instanceRef)
+	if err != nil {
+		return result, err
+	}
+	result.RequeueAfter = ErrorRequeueDelay
+	return result, nil
+}
+
 func (r *KeycloakRealmReconciler) updateStatus(ctx context.Context, realm *keycloakv1beta1.KeycloakRealm, ready bool, status, message string, instanceRef *keycloakv1beta1.InstanceRef) (ctrl.Result, error) {
 	realm.Status.Ready = ready
 	realm.Status.Status = status
@@ -293,30 +323,19 @@ func (r *KeycloakRealmReconciler) updateStatus(ctx context.Context, realm *keycl
 
 func (r *KeycloakRealmReconciler) resolveSmtpSecret(ctx context.Context, realm *keycloakv1beta1.KeycloakRealm) (string, string, error) {
 	ref := realm.Spec.SmtpSecretRef
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: realm.Namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get SMTP secret %q: %w", ref.Name, err)
+	secret, err := getReferencedSecret(ctx, r.Client, realm.Namespace, ref.Name, "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-
-	userKey := ref.UserKey
-	if userKey == "" {
-		userKey = "user"
+	user, err := secretValue(secret, ref.UserKey, "user", "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-	passwordKey := ref.PasswordKey
-	if passwordKey == "" {
-		passwordKey = "password"
+	password, err := secretValue(secret, ref.PasswordKey, "password", "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-
-	user, ok := secret.Data[userKey]
-	if !ok {
-		return "", "", fmt.Errorf("key %q not found in SMTP secret %q", userKey, ref.Name)
-	}
-	password, ok := secret.Data[passwordKey]
-	if !ok {
-		return "", "", fmt.Errorf("key %q not found in SMTP secret %q", passwordKey, ref.Name)
-	}
-
-	return string(user), string(password), nil
+	return user, password, nil
 }
 
 // SetupWithManager sets up the controller with the Manager
@@ -331,30 +350,16 @@ func (r *KeycloakRealmReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			&keycloakv1beta1.KeycloakAuthenticationFlow{},
 			handler.EnqueueRequestsFromMapFunc(r.findRealmsForAuthenticationFlow),
 		).
-		Complete(r)
+		Complete(telemetry.WrapReconciler("KeycloakRealm", r))
 }
 
 // findRealmsForSecret maps a Secret to the KeycloakRealms that reference it via smtpSecretRef
 func (r *KeycloakRealmReconciler) findRealmsForSecret(ctx context.Context, obj client.Object) []reconcile.Request {
 	secret := obj.(*corev1.Secret)
-
-	var realmList keycloakv1beta1.KeycloakRealmList
-	if err := r.List(ctx, &realmList, client.InNamespace(secret.Namespace)); err != nil {
-		return nil
-	}
-
-	var requests []reconcile.Request
-	for _, realm := range realmList.Items {
-		if realm.Spec.SmtpSecretRef != nil && realm.Spec.SmtpSecretRef.Name == secret.Name {
-			requests = append(requests, reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      realm.Name,
-					Namespace: realm.Namespace,
-				},
-			})
-		}
-	}
-	return requests
+	return findReferencingSecret(ctx, r.Client, secret, &keycloakv1beta1.KeycloakRealmList{}, func(o client.Object) bool {
+		ref := o.(*keycloakv1beta1.KeycloakRealm).Spec.SmtpSecretRef
+		return ref != nil && ref.Name == secret.Name
+	})
 }
 
 // findRealmsForAuthenticationFlow requeues the KeycloakRealm that the given

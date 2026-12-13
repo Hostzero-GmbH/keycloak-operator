@@ -177,7 +177,7 @@ spec:
       auth: "true"
 ```
 
-The operator reads the `user` and `password` values from the referenced secret and injects them into `smtpServer` before sending the realm configuration to Keycloak. The secret must exist in the same namespace as the `KeycloakRealm`.
+The operator reads the `user` and `password` values from the referenced secret and injects them into `smtpServer` before sending the realm configuration to Keycloak. Always set `from`: Keycloak 26.8 and later reject a realm whose `smtpServer` has no sender address (`Invalid sender address 'null'`), which surfaces as `CreateFailed` or `UpdateFailed` on the realm. Also set `auth: "true"`: Keycloak 26.8 keeps `user` and `password` on realm creation but drops them on every update when `auth` is not enabled, so the injected credentials would disappear on the operator's next reconcile. The secret must exist in the same namespace as the `KeycloakRealm`.
 
 For `ClusterKeycloakRealm`, the secret namespace must be specified explicitly:
 
@@ -221,17 +221,49 @@ Common properties:
 | `ssoSessionIdleTimeout` | integer | SSO session idle timeout (seconds) |
 | `accessTokenLifespan` | integer | Access token lifespan (seconds) |
 
+### Nested Resources
+
+`definition` holds the realm's own attributes only. The collections Keycloak nests inside a `RealmRepresentation` each have a CRD of their own, and the realm rejects them with `Ready=False` and reason `UnsupportedDefinitionField`:
+
+| `definition` key | Use instead |
+|------------------|-------------|
+| `clients` | [KeycloakClient](keycloakclient.md) |
+| `clientScopes` | [KeycloakClientScope](keycloakclientscope.md) |
+| `users` | [KeycloakUser](keycloakuser.md) |
+| `groups` | [KeycloakGroup](keycloakgroup.md) |
+| `roles` | [KeycloakRole](keycloakrole.md) |
+| `components` | [KeycloakComponent](keycloakcomponent.md) |
+| `authenticationFlows` | [KeycloakAuthenticationFlow](keycloakauthenticationflow.md) |
+| `identityProviders` | [KeycloakIdentityProvider](keycloakidentityprovider.md) |
+| `identityProviderMappers` | [KeycloakIdentityProviderMapper](keycloakidentityprovidermapper.md) |
+| `requiredActions` | [KeycloakRequiredAction](keycloakrequiredaction.md) |
+| `organizations` | [KeycloakOrganization](keycloakorganization.md) |
+
+Keycloak only imports these when a realm is created; `GET /admin/realms/{realm}` leaves them out and `PUT` ignores them. A realm declaring them would therefore never settle in drift detection and would re-send the realm on every reconcile while the nested entries never changed in Keycloak. See [Spec Layout](../crds.md#spec-layout) for the rule behind this. Flow *bindings* such as `browserFlow` are realm attributes and stay in `definition`; see [Binding Custom Authentication Flows](#binding-custom-authentication-flows).
+
+### Partial Updates
+
+`definition` is sent to Keycloak as-is. For an existing realm, Keycloak applies only the fields present in the representation and leaves everything else unchanged, so a minimal `definition` can adopt a pre-existing realm without rewriting it.
+
+Keycloak makes an exception for the OAuth 2.0 device flow (`oauth2DeviceCodeLifespan`, `oauth2DevicePollingInterval`), CIBA and PAR settings (`attributes.ciba*`, `attributes.parRequestUriLifespan`) and `browserSecurityHeaders`: it resets these to defaults when they are omitted from an update. The operator compensates by copying the realm's current values for these fields into the request when the definition does not set them.
+
+Because of that, `attributes` behaves as a whole: when the definition sets `attributes`, Keycloak replaces the realm's attribute map with it, dropping any attribute not listed.
+
 ## Binding Custom Authentication Flows
 
 A realm definition may bind built-in authentication points to custom flows via `browserFlow`, `registrationFlow`, `directGrantFlow`, `resetCredentialsFlow`, `clientAuthenticationFlow`, or `dockerAuthenticationFlow`. Keycloak rejects realm imports that reference a flow alias which does not yet exist (see [keycloak/keycloak#23980](https://github.com/keycloak/keycloak/issues/23980)), which would otherwise prevent declaratively creating the realm and the flow at the same time.
 
 The operator works around this with **deferred bindings**:
 
-1. On the *first* `CreateRealm` call, any flow-binding fields whose target alias does not yet exist in Keycloak are stripped before the request is sent. The realm is created and marked `Ready`; the operator records that bindings were deferred.
+1. On the *first* `CreateRealm` call, any flow-binding fields whose target alias does not yet exist in Keycloak are stripped before the request is sent. The realm is created and marked `Ready` so that the flows can be created against it, but with `status.status` (and the `Ready` condition reason) set to `FlowBindingsDeferred` instead of `Ready`.
 2. The realm controller watches `KeycloakAuthenticationFlow` resources and requeues the realm immediately when a referenced flow becomes ready, instead of waiting for the next periodic resync.
-3. On the next reconcile (either triggered by the watch or by the periodic resync) the operator updates the realm with the original bindings now that the referenced flows exist.
+3. On the next reconcile (either triggered by the watch or by the periodic resync) the operator updates the realm with the original bindings now that the referenced flows exist, and the status reason returns to `Ready`.
 
-Practically this means you can apply a `KeycloakRealm` and its `KeycloakAuthenticationFlow` resources together — in any order — and convergence happens within seconds.
+Practically this means you can apply a `KeycloakRealm` and its `KeycloakAuthenticationFlow` resources together — in any order — and convergence happens within seconds. To wait for the bindings to be applied rather than just for the realm to exist, wait on the status reason:
+
+```bash
+kubectl wait keycloakrealm/my-realm --for=jsonpath='{.status.status}'=Ready
+```
 
 ```yaml
 apiVersion: keycloak.hostzero.com/v1beta1

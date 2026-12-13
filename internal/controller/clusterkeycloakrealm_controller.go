@@ -19,6 +19,7 @@ import (
 
 	keycloakv1beta1 "github.com/Hostzero-GmbH/keycloak-operator/api/v1beta1"
 	"github.com/Hostzero-GmbH/keycloak-operator/internal/keycloak"
+	"github.com/Hostzero-GmbH/keycloak-operator/internal/telemetry"
 )
 
 // ClusterKeycloakRealmReconciler reconciles a ClusterKeycloakRealm object
@@ -105,6 +106,15 @@ func (r *ClusterKeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl
 		}
 	}
 
+	// Nested collections (clients, flows, components, ...) have their own CRDs.
+	// Keycloak imports them only at realm creation and ignores them on the
+	// realm PUT, so accepting them here would be a second home that never
+	// updates and never settles in drift detection (#172).
+	if err := rejectRealmNestedCollections(realm.Spec.Definition.Raw); err != nil {
+		RecordError(controllerName, "unsupported_definition_field")
+		return r.updateStatus(ctx, realm, false, UnsupportedDefinitionFieldReason, err.Error(), instanceRef)
+	}
+
 	realmName, err := resolveIdentifier("realmName", realm.Spec.RealmName, realmDef.Realm)
 	if err != nil {
 		RecordError(controllerName, "invalid_identifier")
@@ -130,8 +140,12 @@ func (r *ClusterKeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl
 		definition = mergeSmtpCredentials(definition, smtpUser, smtpPassword)
 	}
 
+	// realmDefinitionsMatch cannot see changes to the masked smtpServer.password,
+	// so a hash mismatch against the last applied definition forces the PUT (#143).
+	desiredHash := definitionHash(definition)
+
 	// Check if realm exists
-	existingRealm, err := kc.GetRealm(ctx, realmName)
+	currentRaw, err := kc.GetRealmRaw(ctx, realmName)
 	if err != nil {
 		// Realm doesn't exist, create it
 		log.Info("creating realm", "realm", realmName)
@@ -139,27 +153,27 @@ func (r *ClusterKeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl
 			RecordError(controllerName, "keycloak_api_error")
 			return r.updateStatus(ctx, realm, false, "CreateFailed", fmt.Sprintf("Failed to create realm: %v", err), instanceRef)
 		}
+		realm.Status.LastAppliedDefinitionHash = desiredHash
 		log.Info("realm created successfully", "realm", realmName)
 	} else {
 		// Realm exists — check if update is needed
-		definition = mergeIDIntoDefinition(definition, existingRealm.ID)
+		definition = mergeIDIntoDefinition(definition, idFromRaw(currentRaw))
+		definition = preserveRealmFieldsResetOnUpdate(definition, currentRaw)
 
-		// Fetch current state from Keycloak for drift detection
-		currentRaw, fetchErr := kc.GetRealmRaw(ctx, realmName)
-
-		needsUpdate := true
-		if fetchErr != nil {
-			log.Error(fetchErr, "failed to fetch current realm state, falling through to update")
-		} else if currentRaw != nil {
+		hashChanged := desiredHash != realm.Status.LastAppliedDefinitionHash
+		needsUpdate := hashChanged
+		if !needsUpdate {
 			needsUpdate = !realmDefinitionsMatch(definition, currentRaw)
 		}
 
 		if needsUpdate {
-			log.Info("updating realm", "realm", realmName)
+			driftKeys, _ := realmDriftKeys(definition, currentRaw)
+			log.Info("updating realm", withDriftKeys(driftKeys, "realm", realmName, "definitionHashChanged", hashChanged)...)
 			if err := kc.UpdateRealm(ctx, realmName, definition); err != nil {
 				RecordError(controllerName, "keycloak_api_error")
 				return r.updateStatus(ctx, realm, false, "UpdateFailed", fmt.Sprintf("Failed to update realm: %v", err), instanceRef)
 			}
+			realm.Status.LastAppliedDefinitionHash = desiredHash
 			log.Info("realm updated successfully", "realm", realmName)
 		} else {
 			log.V(1).Info("realm already in sync, skipping update", "realm", realmName)
@@ -265,30 +279,19 @@ func (r *ClusterKeycloakRealmReconciler) updateStatus(ctx context.Context, realm
 
 func (r *ClusterKeycloakRealmReconciler) resolveSmtpSecret(ctx context.Context, realm *keycloakv1beta1.ClusterKeycloakRealm) (string, string, error) {
 	ref := realm.Spec.SmtpSecretRef
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get SMTP secret %s/%s: %w", ref.Namespace, ref.Name, err)
+	secret, err := getReferencedSecret(ctx, r.Client, ref.Namespace, ref.Name, "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-
-	userKey := ref.UserKey
-	if userKey == "" {
-		userKey = "user"
+	user, err := secretValue(secret, ref.UserKey, "user", "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-	passwordKey := ref.PasswordKey
-	if passwordKey == "" {
-		passwordKey = "password"
+	password, err := secretValue(secret, ref.PasswordKey, "password", "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-
-	user, ok := secret.Data[userKey]
-	if !ok {
-		return "", "", fmt.Errorf("key %q not found in SMTP secret %s/%s", userKey, ref.Namespace, ref.Name)
-	}
-	password, ok := secret.Data[passwordKey]
-	if !ok {
-		return "", "", fmt.Errorf("key %q not found in SMTP secret %s/%s", passwordKey, ref.Namespace, ref.Name)
-	}
-
-	return string(user), string(password), nil
+	return user, password, nil
 }
 
 // SetupWithManager sets up the controller with the Manager
@@ -299,7 +302,7 @@ func (r *ClusterKeycloakRealmReconciler) SetupWithManager(mgr ctrl.Manager) erro
 			&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(r.findClusterRealmsForSecret),
 		).
-		Complete(r)
+		Complete(telemetry.WrapReconciler("ClusterKeycloakRealm", r))
 }
 
 // findClusterRealmsForSecret maps a Secret to ClusterKeycloakRealms that reference it via smtpSecretRef

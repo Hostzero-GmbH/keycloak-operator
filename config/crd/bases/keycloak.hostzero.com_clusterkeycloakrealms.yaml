@@ -61,6 +61,16 @@ spec:
           spec:
             description: ClusterKeycloakRealmSpec defines the desired state of ClusterKeycloakRealm
             properties:
+              allowedNamespaces:
+                description: |-
+                  AllowedNamespaces lists the namespaces whose resources may reference this
+                  realm through clusterRealmRef. When omitted, resources in every namespace
+                  may reference it. An empty list allows no namespace.
+                items:
+                  minLength: 1
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               clusterInstanceRef:
                 description: |-
                   ClusterInstanceRef is a reference to a ClusterKeycloakInstance
@@ -206,6 +216,13 @@ spec:
                     description: InstanceRef is the name of the namespaced instance
                     type: string
                 type: object
+              lastAppliedDefinitionHash:
+                description: |-
+                  LastAppliedDefinitionHash is a hash of the last successfully applied
+                  definition (after SMTP credential merging). Keycloak masks
+                  smtpServer.password on read, so this is the only way to detect that
+                  the desired password changed and must be pushed.
+                type: string
               message:
                 description: Message contains additional information
                 type: string

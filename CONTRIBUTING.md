@@ -39,6 +39,8 @@ Feature suggestions are welcome! Please:
 5. **Update documentation** if needed
 6. **Submit a pull request** with a clear description
 
+Unit tests, lint and builds run automatically on every pull request. The e2e suite runs on demand: a maintainer comments `/e2e` on the PR and the result shows up as one `E2E (kind, Keycloak <version>)` status per Keycloak version tested.
+
 ## Development Setup
 
 ### Prerequisites
@@ -115,6 +117,14 @@ integration / opaque `definition` payload) with one invariant: every datum has
 exactly one home. Before adding a spec field or reading from `definition`, see
 [Spec Layout](docs/src/crds.md#spec-layout) for the rules and the decision
 guide on where a new field belongs.
+
+Fields that read from a Kubernetes Secret share one shape (`secretRef` with
+`name` and `<role>Key`). See
+[Conventions for secret fields](docs/src/crds/secrets.md#conventions-for-secret-fields).
+In the controller, read the Secret with `readSecretKey` or
+`getReferencedSecret` / `secretValue` from `internal/controller/secret_ref.go`
+and map Secret events with `findReferencingSecret`, so that error messages and
+the namespace rule stay the same everywhere.
 
 ### Commit Messages
 

@@ -19,8 +19,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CLUSTER_NAME="${KIND_CLUSTER_NAME:-keycloak-operator-dev}"
-KIND_CONFIG="${SCRIPT_DIR}/kind-config.yaml"
+KIND_CONFIG="${KIND_CONFIG:-${SCRIPT_DIR}/kind-config.yaml}"
 KEYCLOAK_MANIFEST="${SCRIPT_DIR}/keycloak-kind.yaml"
+# Override the Keycloak image in the manifest, e.g. quay.io/keycloak/keycloak:25.0 (CI matrix).
+KEYCLOAK_IMAGE="${KEYCLOAK_IMAGE:-}"
+# Override the --features list in the manifest. Keycloak 26.2+ needs the :v1
+# suffixes (admin-fine-grained-authz:v1,token-exchange:v1); older versions only
+# accept the bare names the manifest ships with.
+KEYCLOAK_FEATURES="${KEYCLOAK_FEATURES:-}"
 OPERATOR_IMAGE="${IMG:-keycloak-operator:dev}"
 KEYCLOAK_NAMESPACE="keycloak"
 OPERATOR_NAMESPACE="keycloak-operator"
@@ -258,7 +264,17 @@ deploy_keycloak() {
     log_info "Deploying Keycloak to cluster for testing..."
     
     # Use manifest-based deployment (no Helm dependency)
-    kubectl apply -f "${KEYCLOAK_MANIFEST}"
+    local manifest
+    manifest=$(cat "${KEYCLOAK_MANIFEST}")
+    if [ -n "${KEYCLOAK_IMAGE}" ]; then
+        log_info "Using Keycloak image ${KEYCLOAK_IMAGE}"
+        manifest=$(printf '%s\n' "${manifest}" | sed "s|image: quay.io/keycloak/keycloak:[^[:space:]]*|image: ${KEYCLOAK_IMAGE}|")
+    fi
+    if [ -n "${KEYCLOAK_FEATURES}" ]; then
+        log_info "Using Keycloak features ${KEYCLOAK_FEATURES}"
+        manifest=$(printf '%s\n' "${manifest}" | sed "s|- --features=[^[:space:]]*|- --features=${KEYCLOAK_FEATURES}|")
+    fi
+    printf '%s\n' "${manifest}" | kubectl apply -f -
     
     log_info "Waiting for Keycloak deployment to be available..."
     kubectl wait --for=condition=Available deployment/keycloak \
@@ -366,9 +382,10 @@ run_e2e_tests() {
     log_info "Running e2e tests against Kind cluster..."
     
     cd "${PROJECT_ROOT}"
+    # The suite creates its own KeycloakInstance in the test namespace. Do not
+    # point it at dev-keycloak: a realm's instanceRef only resolves within the
+    # realm's own namespace, so an instance in ${OPERATOR_NAMESPACE} is never found.
     export USE_EXISTING_CLUSTER=true
-    export KEYCLOAK_INSTANCE_NAME="dev-keycloak"
-    export KEYCLOAK_INSTANCE_NAMESPACE="${OPERATOR_NAMESPACE}"
     
     # Set up port-forward to Keycloak so reconciliation tests can connect directly
     log_info "Setting up port-forward to Keycloak..."
@@ -423,6 +440,9 @@ print_usage() {
     echo "Environment variables:"
     echo "  KIND_CLUSTER_NAME  Cluster name (default: keycloak-operator-dev)"
     echo "  IMG                Operator image (default: keycloak-operator:dev)"
+    echo "  KIND_CONFIG        Kind cluster config (default: hack/kind-config.yaml)"
+    echo "  KEYCLOAK_IMAGE     Keycloak image to deploy (default: the one in hack/keycloak-kind.yaml)"
+    echo "  KEYCLOAK_FEATURES  Keycloak --features list (default: the one in hack/keycloak-kind.yaml)"
     echo ""
 }
 

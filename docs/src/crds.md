@@ -87,7 +87,7 @@ Every CRD that mirrors a Keycloak representation is built from the same four lay
 
 1. **Placement refs** — typed references that anchor the resource in the hierarchy: `realmRef`, `clusterRealmRef`, `clientRef`, `clientScopeRef`, `parentGroupRef`, `identityProviderRef`, …
 2. **Identity** — one typed, required, immutable field naming the object in Keycloak: `realmName`, `clientId`, `username`, `alias`, or `name`. It is mirrored to status and shown as a printer column.
-3. **Kubernetes integration** — typed fields for anything that touches cluster objects or other CRs: Secret references (`clientSecretRef`, `smtpSecretRef`, `configSecretRef`), `organizationRef`, `initialPassword`, `tokenExchange`. The operator injects these into the payload or applies them through separate Keycloak API calls. See [Secret references](./crds/secrets.md).
+3. **Kubernetes integration** — typed fields for anything that touches cluster objects or other CRs: Secret references (`clientSecretRef`, `smtpSecretRef`, `configSecretRef`, `configSecretRefs`), `organizationRef`, `initialPassword`, `tokenExchange`. The operator injects these into the payload or applies them through separate Keycloak API calls. See [Secret references](./crds/secrets.md).
 4. **Payload** — `spec.definition`, the verbatim Keycloak API representation. The operator writes into it (identifier, secret merges) but never reads configuration out of it; everything else passes through unchanged. This is what lets you configure any Keycloak property, even ones the CRD does not model.
 
 ```yaml
@@ -110,6 +110,7 @@ For contributors, the layer of a new field follows mechanically:
 
 - References a Kubernetes object or another CR? → typed spec field (layer 3).
 - Managed through a separate Keycloak API endpoint rather than the representation `PUT`? → its own CRD (like KeycloakRoleMapping or KeycloakProtocolMapper) or a typed spec section — never keys inside `definition`. Such a key is rejected with `Ready=False`, because Keycloak may accept the parent `PUT` while discarding the nested change.
+- Part of the Keycloak representation, but consumed by Keycloak instead of held as state? → a typed, create-only spec field, and the key is rejected inside `definition`. The one case today is the user's `requiredActions`: Keycloak removes an action once the user has completed it, so re-applying it as desired state would force the user through it again on every login. It lives in `initialRequiredActions`.
 - Part of the Keycloak representation itself? → stays in `definition`, untyped.
 
 ### Placement References
@@ -129,7 +130,7 @@ For contributors, the layer of a new field follows mechanically:
 
 Where a ref points at something below the realm, the realm is derived from it: a client role reads the realm of its `clientRef`, and a nested group inherits the realm carried by the root of its `parentGroupRef` chain. Restating it alongside would allow the two to disagree, which is why it is rejected rather than merely redundant.
 
-Secret and ConfigMap references (`clientSecretRef`, `smtpSecretRef`, `configSecretRef`, …) are layer 3, not placement, and are unaffected by this rule.
+Secret and ConfigMap references (`clientSecretRef`, `smtpSecretRef`, `configSecretRef`, `configSecretRefs`, …) are layer 3, not placement, and are unaffected by this rule.
 
 ### Status Tracking
 

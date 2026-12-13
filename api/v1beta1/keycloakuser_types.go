@@ -9,6 +9,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="(has(self.realmRef) ? 1 : 0) + (has(self.clusterRealmRef) ? 1 : 0) + (has(self.clientRef) ? 1 : 0) == 1",message="exactly one of realmRef, clusterRealmRef, or clientRef must be set"
 // +kubebuilder:validation:XValidation:rule="has(self.clientRef) || (has(self.username) && size(self.username) > 0)",message="spec.username is required unless spec.clientRef is set (service account user)"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.username) || (has(self.username) && self.username == oldSelf.username)",message="spec.username is immutable once set"
+// +kubebuilder:validation:XValidation:rule="!has(self.clientRef) || !has(self.initialRequiredActions)",message="spec.initialRequiredActions cannot be combined with spec.clientRef: the operator does not create service account users"
 type KeycloakUserSpec struct {
 	// RealmRef is a reference to a KeycloakRealm
 	// One of realmRef, clusterRealmRef, or clientRef must be specified
@@ -37,7 +38,8 @@ type KeycloakUserSpec struct {
 
 	// Definition contains the Keycloak UserRepresentation. Set the username via
 	// spec.username; role and group assignments go in spec.realmRoles,
-	// spec.clientRoles, and spec.groups.
+	// spec.clientRoles, and spec.groups, and required actions in
+	// spec.initialRequiredActions.
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
 	Definition *runtime.RawExtension `json:"definition,omitempty"`
@@ -57,8 +59,10 @@ type KeycloakUserSpec struct {
 	// +optional
 	ClientRoles *map[string][]string `json:"clientRoles,omitempty"`
 
-	// Groups is the authoritative set of group names this user belongs to,
-	// reconciled via the Keycloak group-membership endpoints. When omitted,
+	// Groups is the authoritative set of groups this user belongs to, given as
+	// full group paths (e.g. "/parent/child"). An entry without a leading "/"
+	// is treated as a top-level group, so "dev" is the same as "/dev".
+	// Reconciled via the Keycloak group-membership endpoints. When omitted,
 	// group memberships are not managed; an empty list removes all memberships.
 	// +optional
 	Groups *[]string `json:"groups,omitempty"`
@@ -67,16 +71,50 @@ type KeycloakUserSpec struct {
 	// For managed credentials stored in a Kubernetes secret, use KeycloakUserCredential.
 	// +optional
 	InitialPassword *InitialPassword `json:"initialPassword,omitempty"`
+
+	// InitialRequiredActions lists the required actions (for example
+	// UPDATE_PASSWORD or VERIFY_EMAIL) queued for the user when the operator
+	// creates it. Keycloak removes an action as soon as the user has completed
+	// it, so the list is sent with the create request only: it is never
+	// re-applied, changing it later has no effect, and it is not applied to a
+	// user that already exists in Keycloak. Not available for service account
+	// users (spec.clientRef).
+	// +kubebuilder:validation:items:MinLength=1
+	// +listType=set
+	// +optional
+	InitialRequiredActions []string `json:"initialRequiredActions,omitempty"`
 }
 
 // InitialPassword defines the initial password for a user
+// +kubebuilder:validation:XValidation:rule="has(self.value) != has(self.secretRef)",message="exactly one of value or secretRef must be set"
 type InitialPassword struct {
 	// Value is the password value
-	Value string `json:"value"`
+	// +optional
+	Value string `json:"value,omitempty"`
+
+	// SecretRef references a Kubernetes Secret holding the password value.
+	// The Secret is only read while the user has not been created yet, so it
+	// can be deleted afterwards.
+	// +optional
+	SecretRef *InitialPasswordSecretRefSpec `json:"secretRef,omitempty"`
 
 	// Temporary indicates if the user must change password on first login
 	// +optional
 	Temporary bool `json:"temporary,omitempty"`
+}
+
+// InitialPasswordSecretRefSpec references a Kubernetes Secret holding the
+// initial password of a user. The Secret must live in the KeycloakUser
+// namespace.
+type InitialPasswordSecretRefSpec struct {
+	// Name of the Kubernetes Secret
+	// +kubebuilder:validation:Required
+	Name string `json:"name"`
+
+	// PasswordKey is the key in the secret for the password (defaults to "password")
+	// +kubebuilder:default="password"
+	// +optional
+	PasswordKey string `json:"passwordKey,omitempty"`
 }
 
 // KeycloakUserStatus defines the observed state of KeycloakUser

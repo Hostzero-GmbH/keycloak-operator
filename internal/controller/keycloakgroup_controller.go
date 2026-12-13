@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -16,6 +18,7 @@ import (
 
 	keycloakv1beta1 "github.com/Hostzero-GmbH/keycloak-operator/api/v1beta1"
 	"github.com/Hostzero-GmbH/keycloak-operator/internal/keycloak"
+	"github.com/Hostzero-GmbH/keycloak-operator/internal/telemetry"
 )
 
 // KeycloakGroupReconciler reconciles a KeycloakGroup object
@@ -169,21 +172,84 @@ func (r *KeycloakGroupReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 		log.Info("group created successfully", "name", groupDef.Name, "id", groupID)
 	} else {
-		// Group exists, update it
+		// Group exists — check if update is needed
 		groupID = *existingGroup.ID
 		definition = mergeIDIntoDefinition(definition, existingGroup.ID)
 
-		log.Info("updating group", "name", groupDef.Name, "realm", realmName)
-		if err := kc.UpdateGroup(ctx, realmName, groupID, definition); err != nil {
-			RecordError(controllerName, "keycloak_api_error")
-			return r.updateStatus(ctx, group, false, "UpdateFailed", fmt.Sprintf("Failed to update group: %v", err), groupID)
+		// The group listing omits attributes and roles, so fetch the full
+		// representation for drift detection.
+		currentRaw, fetchErr := kc.GetGroupRaw(ctx, realmName, groupID)
+		if fetchErr != nil {
+			log.Error(fetchErr, "failed to fetch current group state, falling through to update")
 		}
-		log.Info("group updated successfully", "name", groupDef.Name)
+
+		// A current state that is missing or unreadable counts as drift.
+		driftKeys, driftErr := groupDriftKeys(definition, currentRaw)
+		if fetchErr != nil || driftErr != nil || len(driftKeys) > 0 {
+			log.Info("updating group", withDriftKeys(driftKeys, "name", groupDef.Name, "realm", realmName)...)
+			if err := kc.UpdateGroup(ctx, realmName, groupID, definition); err != nil {
+				RecordError(controllerName, "keycloak_api_error")
+				return r.updateStatus(ctx, group, false, "UpdateFailed", fmt.Sprintf("Failed to update group: %v", err), groupID)
+			}
+			log.Info("group updated successfully", "name", groupDef.Name)
+		} else {
+			log.V(1).Info("group already in sync, skipping update", "name", groupDef.Name)
+		}
 	}
 
 	// Update status
 	group.Status.ResourcePath = fmt.Sprintf("/admin/realms/%s/groups/%s", realmName, groupID)
 	return r.updateStatus(ctx, group, true, "Ready", "Group synchronized", groupID)
+}
+
+// groupDefinitionsMatch is definitionsMatch for groups. A group PUT replaces
+// attributes and Keycloak adds none of its own, so an attribute dropped from the
+// CR counts as drift although definitionsMatch accepts the extra entries.
+func groupDefinitionsMatch(desired, current json.RawMessage) bool {
+	keys, err := groupDriftKeys(desired, current)
+	return err == nil && len(keys) == 0
+}
+
+// groupDriftKeys names the top-level keys in which the desired group differs
+// from the current one, with attributes reported when entries were dropped.
+func groupDriftKeys(desired, current json.RawMessage) ([]string, error) {
+	keys, err := definitionDriftKeys(desired, current)
+	if err != nil {
+		return nil, err
+	}
+	return withDroppedAttributes(keys, desired, current), nil
+}
+
+// withDroppedAttributes adds attributes to the sorted drift keys when current
+// holds an attribute that the desired definition no longer lists, which the
+// subset comparison of definitionDriftKeys cannot see.
+func withDroppedAttributes(keys []string, desired, current json.RawMessage) []string {
+	if slices.Contains(keys, "attributes") || !attributesDropped(desired, current) {
+		return keys
+	}
+	keys = append(keys, "attributes")
+	sort.Strings(keys)
+	return keys
+}
+
+// attributesDropped reports whether current holds an attribute that the desired
+// definition, when it carries an attributes object, no longer lists.
+func attributesDropped(desired, current json.RawMessage) bool {
+	var desiredGroup, currentGroup struct {
+		Attributes map[string]json.RawMessage `json:"attributes"`
+	}
+	if json.Unmarshal(desired, &desiredGroup) != nil || json.Unmarshal(current, &currentGroup) != nil {
+		return false
+	}
+	if desiredGroup.Attributes == nil {
+		return false
+	}
+	for name := range currentGroup.Attributes {
+		if _, listed := desiredGroup.Attributes[name]; !listed {
+			return true
+		}
+	}
+	return false
 }
 
 // findTopLevelGroupByName returns the first group in the list whose name
@@ -284,7 +350,13 @@ func (r *KeycloakGroupReconciler) updateStatus(ctx context.Context, group *keycl
 
 // SetupWithManager sets up the controller with the Manager
 func (r *KeycloakGroupReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&keycloakv1beta1.KeycloakGroup{}).
-		Complete(r)
+	b := ctrl.NewControllerManagedBy(mgr).
+		For(&keycloakv1beta1.KeycloakGroup{})
+	return watchRealms(b, r.Client,
+		func() client.ObjectList { return &keycloakv1beta1.KeycloakGroupList{} },
+		func(o client.Object) (*keycloakv1beta1.ResourceRef, *keycloakv1beta1.ClusterResourceRef) {
+			g := o.(*keycloakv1beta1.KeycloakGroup)
+			return g.Spec.RealmRef, g.Spec.ClusterRealmRef
+		},
+	).Complete(telemetry.WrapReconciler("KeycloakGroup", r))
 }

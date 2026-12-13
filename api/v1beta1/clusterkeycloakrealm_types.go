@@ -36,6 +36,14 @@ type ClusterKeycloakRealmSpec struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:pruning:PreserveUnknownFields
 	Definition runtime.RawExtension `json:"definition"`
+
+	// AllowedNamespaces lists the namespaces whose resources may reference this
+	// realm through clusterRealmRef. When omitted, resources in every namespace
+	// may reference it. An empty list allows no namespace.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:items:MinLength=1
+	AllowedNamespaces *[]string `json:"allowedNamespaces,omitempty"`
 }
 
 // NamespacedRef is a reference to a namespaced resource (required namespace)
@@ -69,6 +77,13 @@ type ClusterKeycloakRealmStatus struct {
 	// RealmName is the actual realm name in Keycloak
 	// +optional
 	RealmName string `json:"realmName,omitempty"`
+
+	// LastAppliedDefinitionHash is a hash of the last successfully applied
+	// definition (after SMTP credential merging). Keycloak masks
+	// smtpServer.password on read, so this is the only way to detect that
+	// the desired password changed and must be pushed.
+	// +optional
+	LastAppliedDefinitionHash string `json:"lastAppliedDefinitionHash,omitempty"`
 
 	// Instance contains the resolved instance reference
 	// +optional

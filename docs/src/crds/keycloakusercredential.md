@@ -23,7 +23,7 @@ spec:
   userRef:
     name: my-user
   userSecret:
-    secretName: my-user-credentials
+    name: my-user-credentials
     usernameKey: username
     passwordKey: password
 ```
@@ -39,7 +39,7 @@ spec:
   userRef:
     name: my-user
   userSecret:
-    secretName: my-user-credentials
+    name: my-user-credentials
     create: true
     usernameKey: username
     passwordKey: password
@@ -54,7 +54,8 @@ spec:
 | Field | Type | Description | Required |
 |-------|------|-------------|----------|
 | `userRef` | ResourceRef | Reference to the KeycloakUser resource | Yes |
-| `userSecret.secretName` | string | Name of the Kubernetes Secret | Yes |
+| `userSecret.name` | string | Name of the Kubernetes Secret | Yes |
+| `userSecret.secretName` | string | Deprecated: former name of `userSecret.name`. Exactly one of the two must be set | No |
 | `userSecret.create` | boolean | Create secret if it doesn't exist | No (default: false) |
 | `userSecret.usernameKey` | string | Key in secret for username | No (default: "username") |
 | `userSecret.passwordKey` | string | Key in secret for password | No (default: "password") |
@@ -153,7 +154,7 @@ spec:
   userRef:
     name: new-user
   userSecret:
-    secretName: new-user-password
+    name: new-user-password
     create: true
 ```
 
@@ -170,7 +171,7 @@ spec:
   userRef:
     name: service-account-user
   userSecret:
-    secretName: app-keycloak-credentials
+    name: app-keycloak-credentials
     create: true
     passwordGeneration:
       length: 32

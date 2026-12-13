@@ -62,8 +62,8 @@ spec:
             properties:
               clusterRealmRef:
                 description: |-
-                  ClusterRealmRef is a reference to a ClusterKeycloakRealm
-                  One of realmRef or clusterRealmRef must be specified
+                  ClusterRealmRef is a reference to a ClusterKeycloakRealm for top-level components
+                  One of realmRef, clusterRealmRef, or parentComponentRef must be specified
                 properties:
                   name:
                     description: Name of the cluster-scoped resource
@@ -86,6 +86,51 @@ spec:
                 required:
                 - name
                 type: object
+              configSecretRefs:
+                description: |-
+                  ConfigSecretRefs maps individual Secret keys to config keys in
+                  definition.config, for Secrets whose key names differ from Keycloak's
+                  (e.g. cert-manager's tls.key -> privateKey). Each value is injected as a
+                  single-element list. A config key that is already set, inline or via
+                  configSecretRef, cannot also be set here.
+                items:
+                  description: |-
+                    ConfigSecretRefMapping injects one Secret key into definition.config under
+                    a different key name.
+                  properties:
+                    configKey:
+                      description: ConfigKey is the target key in definition.config
+                      minLength: 1
+                      type: string
+                    key:
+                      description: Key is the key within the Secret that holds the
+                        value
+                      minLength: 1
+                      type: string
+                    name:
+                      description: Name of the Kubernetes Secret in the same namespace
+                      minLength: 1
+                      type: string
+                    secretName:
+                      description: |-
+                        SecretName is the name of the Kubernetes Secret in the same namespace.
+
+                        Deprecated: use name. SecretName keeps working in v1beta1 and will be
+                        removed in the next API version.
+                      minLength: 1
+                      type: string
+                  required:
+                  - configKey
+                  - key
+                  type: object
+                  x-kubernetes-validations:
+                  - message: exactly one of name or secretName (deprecated) must be
+                      set
+                    rule: has(self.name) != has(self.secretName)
+                type: array
+                x-kubernetes-list-map-keys:
+                - configKey
+                x-kubernetes-list-type: map
               definition:
                 description: |-
                   Definition contains the Keycloak ComponentRepresentation. Set the component
@@ -98,10 +143,26 @@ spec:
                   providerType is set in spec.definition.
                 minLength: 1
                 type: string
+              parentComponentRef:
+                description: |-
+                  ParentComponentRef is a reference to a parent KeycloakComponent in the same
+                  namespace for sub-components, e.g. an LDAP mapper under its user federation
+                  provider. The parent's Keycloak ID is injected as definition.parentId and
+                  the realm is derived from the parent chain, so realmRef and clusterRealmRef
+                  must not be set alongside it. Mutually exclusive with definition.parentId
+                  and immutable.
+                  One of realmRef, clusterRealmRef, or parentComponentRef must be specified
+                properties:
+                  name:
+                    description: Name of the resource
+                    type: string
+                required:
+                - name
+                type: object
               realmRef:
                 description: |-
-                  RealmRef is a reference to a KeycloakRealm
-                  One of realmRef or clusterRealmRef must be specified
+                  RealmRef is a reference to a KeycloakRealm for top-level components
+                  One of realmRef, clusterRealmRef, or parentComponentRef must be specified
                 properties:
                   name:
                     description: Name of the resource
@@ -114,10 +175,16 @@ spec:
             - name
             type: object
             x-kubernetes-validations:
-            - message: exactly one of realmRef or clusterRealmRef must be set
-              rule: has(self.realmRef) != has(self.clusterRealmRef)
+            - message: exactly one of realmRef, clusterRealmRef, or parentComponentRef
+                must be set
+              rule: '(has(self.realmRef) ? 1 : 0) + (has(self.clusterRealmRef) ? 1
+                : 0) + (has(self.parentComponentRef) ? 1 : 0) == 1'
             - message: spec.name is immutable once set
               rule: '!has(oldSelf.name) || self.name == oldSelf.name'
+            - message: spec.parentComponentRef is immutable
+              rule: has(self.parentComponentRef) == has(oldSelf.parentComponentRef)
+                && (!has(self.parentComponentRef) || self.parentComponentRef.name
+                == oldSelf.parentComponentRef.name)
           status:
             description: KeycloakComponentStatus defines the observed state of KeycloakComponent
             properties:
@@ -194,6 +261,13 @@ spec:
                     description: InstanceRef is the name of the namespaced instance
                     type: string
                 type: object
+              lastAppliedDefinitionHash:
+                description: |-
+                  LastAppliedDefinitionHash is a hash of the last successfully applied
+                  definition (after secret merging). Keycloak masks secret config values
+                  on read, so this is the only way to detect that the desired secret
+                  changed and must be pushed.
+                type: string
               message:
                 description: Message contains additional information
                 type: string

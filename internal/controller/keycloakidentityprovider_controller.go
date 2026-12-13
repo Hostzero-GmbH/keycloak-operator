@@ -19,6 +19,7 @@ import (
 
 	keycloakv1beta1 "github.com/Hostzero-GmbH/keycloak-operator/api/v1beta1"
 	"github.com/Hostzero-GmbH/keycloak-operator/internal/keycloak"
+	"github.com/Hostzero-GmbH/keycloak-operator/internal/telemetry"
 )
 
 // KeycloakIdentityProviderReconciler reconciles a KeycloakIdentityProvider object
@@ -101,10 +102,13 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 		return r.updateStatus(ctx, idp, false, "RealmNotReady", err.Error(), "")
 	}
 
-	// Parse identity provider definition to extract alias and reject inline organizationId
+	// Parse identity provider definition to extract alias and reject inline
+	// organization links: organizationId (Keycloak < 26.8) and
+	// organizationLinks (26.8+) both carry realm-specific organization UUIDs.
 	var idpDef struct {
-		Alias          string `json:"alias"`
-		OrganizationID string `json:"organizationId"`
+		Alias             string          `json:"alias"`
+		OrganizationID    string          `json:"organizationId"`
+		OrganizationLinks json.RawMessage `json:"organizationLinks"`
 	}
 	if err := json.Unmarshal(idp.Spec.Definition.Raw, &idpDef); err != nil {
 		RecordError(controllerName, "invalid_definition")
@@ -113,6 +117,10 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 	if idpDef.OrganizationID != "" {
 		RecordError(controllerName, "invalid_definition")
 		return r.updateStatus(ctx, idp, false, "InvalidDefinition", "definition.organizationId is not supported; use spec.organizationRef", "")
+	}
+	if len(idpDef.OrganizationLinks) > 0 && string(idpDef.OrganizationLinks) != "null" {
+		RecordError(controllerName, "invalid_definition")
+		return r.updateStatus(ctx, idp, false, "InvalidDefinition", "definition.organizationLinks is not supported; use spec.organizationRef", "")
 	}
 
 	// Resolve the alias from spec.alias.
@@ -132,6 +140,14 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 		return r.updateStatus(ctx, idp, false, "ConfigSecretError", err.Error(), alias)
 	}
 
+	// The organization link is not part of the identity provider
+	// representation: Keycloak 26.8 moved it to a many-to-many table and
+	// ignores organizationId on POST/PUT, so it is reconciled through the
+	// organization endpoints after the identity provider exists (#198).
+	// status.organizationID records the organization the IdP is currently
+	// linked to, which is what a later reconcile unlinks from when the
+	// reference changes or goes away.
+	previousOrgID := idp.Status.OrganizationID
 	orgID, err := r.resolveOrganization(ctx, idp)
 	if err != nil {
 		if isOrganizationRealmMismatch(err) {
@@ -141,10 +157,8 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 		RecordError(controllerName, "organization_not_ready")
 		return r.updateStatus(ctx, idp, false, "OrganizationNotReady", err.Error(), alias)
 	}
-	idp.Status.OrganizationID = orgID
-	if orgID != "" {
-		definition = setFieldInDefinition(definition, "organizationId", orgID)
-	}
+
+	desiredHash := definitionHash(definition)
 
 	// Check if identity provider exists by alias
 	existingIdp, err := kc.GetIdentityProvider(ctx, realmName, alias)
@@ -157,16 +171,23 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 			RecordError(controllerName, "keycloak_api_error")
 			return r.updateStatus(ctx, idp, false, "CreateFailed", fmt.Sprintf("Failed to create identity provider: %v", err), "")
 		}
+		idp.Status.LastAppliedDefinitionHash = desiredHash
 		log.Info("identity provider created successfully", "alias", alias)
 	} else {
-		// Identity provider exists — check if update is needed (drift-detection, pace patch)
-		// to avoid reconcile-storms where every 5-min sync triggers an unneeded PUT.
-		currentRaw, fetchErr := kc.GetIdentityProviderRaw(ctx, realmName, alias)
-		needsUpdate := true
-		if fetchErr != nil {
-			log.Error(fetchErr, "failed to fetch current IdP state, falling through to update")
-		} else if currentRaw != nil {
-			needsUpdate = !idpDefinitionsMatch(definition, currentRaw)
+		// Identity provider exists — check if update is needed (drift-detection)
+		// to avoid reconcile-storms where every 5-min sync triggers an unneeded
+		// PUT. idpDefinitionsMatch cannot see changes to the masked
+		// clientSecret, so a hash mismatch against the last applied definition
+		// forces the PUT (#143).
+		needsUpdate := desiredHash != idp.Status.LastAppliedDefinitionHash
+		if !needsUpdate {
+			currentRaw, fetchErr := kc.GetIdentityProviderRaw(ctx, realmName, alias)
+			if fetchErr != nil {
+				log.Error(fetchErr, "failed to fetch current IdP state, falling through to update")
+				needsUpdate = true
+			} else {
+				needsUpdate = currentRaw == nil || !idpDefinitionsMatch(definition, currentRaw)
+			}
 		}
 
 		if needsUpdate {
@@ -175,11 +196,22 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 				RecordError(controllerName, "keycloak_api_error")
 				return r.updateStatus(ctx, idp, false, "UpdateFailed", fmt.Sprintf("Failed to update identity provider: %v", err), alias)
 			}
+			idp.Status.LastAppliedDefinitionHash = desiredHash
 			log.Info("identity provider updated successfully", "alias", alias)
 		} else {
 			log.V(1).Info("identity provider already in sync, skipping update", "alias", alias)
 		}
 	}
+
+	// Reconcile the organization link now that the IdP exists. On Keycloak
+	// 26.0 a PUT without organizationId drops the link, so this has to run
+	// after the create/update above; on 26.8 the representation never
+	// carries the link in the first place.
+	if err := r.reconcileOrganizationLink(ctx, kc, realmName, alias, previousOrgID, orgID); err != nil {
+		RecordError(controllerName, "keycloak_api_error")
+		return r.updateStatus(ctx, idp, false, "OrganizationLinkFailed", fmt.Sprintf("Failed to reconcile organization link: %v", err), alias)
+	}
+	idp.Status.OrganizationID = orgID
 
 	// Reconcile the token-exchange permission, if managed. Failure here is
 	// surfaced on status.tokenExchange.message but does not flip the parent
@@ -257,6 +289,68 @@ func (r *KeycloakIdentityProviderReconciler) resolveOrganization(ctx context.Con
 	return org.Status.OrganizationID, nil
 }
 
+// reconcileOrganizationLink makes the organization side of Keycloak match
+// desiredOrgID for the identity provider alias: the IdP is unlinked from
+// previousOrgID when that differs from the desired organization, and linked to
+// desiredOrgID unless it already is. Both steps consult
+// GET /organizations/{org}/identity-providers first, so a steady-state
+// reconcile issues no writes. Links to organizations the operator does not
+// know about are left alone.
+func (r *KeycloakIdentityProviderReconciler) reconcileOrganizationLink(ctx context.Context, kc *keycloak.Client, realmName, alias, previousOrgID, desiredOrgID string) error {
+	log := log.FromContext(ctx)
+
+	if previousOrgID != "" && previousOrgID != desiredOrgID {
+		linked, err := organizationHasIdentityProvider(ctx, kc, realmName, previousOrgID, alias)
+		if err != nil {
+			return fmt.Errorf("failed to list identity providers of organization %s: %w", previousOrgID, err)
+		}
+		if linked {
+			log.Info("unlinking identity provider from organization", "alias", alias, "organizationID", previousOrgID)
+			if err := kc.UnlinkIdentityProviderFromOrganization(ctx, realmName, previousOrgID, alias); err != nil {
+				return fmt.Errorf("failed to unlink identity provider from organization %s: %w", previousOrgID, err)
+			}
+		}
+	}
+
+	if desiredOrgID == "" {
+		return nil
+	}
+
+	linked, err := organizationHasIdentityProvider(ctx, kc, realmName, desiredOrgID, alias)
+	if err != nil {
+		return fmt.Errorf("failed to list identity providers of organization %s: %w", desiredOrgID, err)
+	}
+	if linked {
+		log.V(1).Info("identity provider already linked to organization", "alias", alias, "organizationID", desiredOrgID)
+		return nil
+	}
+	log.Info("linking identity provider to organization", "alias", alias, "organizationID", desiredOrgID)
+	if err := kc.LinkIdentityProviderToOrganization(ctx, realmName, desiredOrgID, alias); err != nil {
+		return fmt.Errorf("failed to link identity provider to organization %s: %w", desiredOrgID, err)
+	}
+	return nil
+}
+
+// organizationHasIdentityProvider reports whether the organization lists the
+// identity provider alias among its linked providers. An organization that no
+// longer exists (404) has no links, which lets a stale status.organizationID
+// be cleared without an error.
+func organizationHasIdentityProvider(ctx context.Context, kc *keycloak.Client, realmName, orgID, alias string) (bool, error) {
+	idps, err := kc.GetOrganizationIdentityProviders(ctx, realmName, orgID)
+	if err != nil {
+		if keycloak.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	for _, idp := range idps {
+		if idp.Alias != nil && *idp.Alias == alias {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // sameRealmPlacement reports whether the IdP and organization reference the same realm CR.
 func sameRealmPlacement(idp *keycloakv1beta1.KeycloakIdentityProvider, org *keycloakv1beta1.KeycloakOrganization) bool {
 	if idp.Spec.RealmRef != nil && org.Spec.RealmRef != nil {
@@ -295,7 +389,7 @@ func (r *KeycloakIdentityProviderReconciler) updateStatus(ctx context.Context, i
 
 // SetupWithManager sets up the controller with the Manager
 func (r *KeycloakIdentityProviderReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&keycloakv1beta1.KeycloakIdentityProvider{}).
 		Watches(
 			&corev1.Secret{},
@@ -304,8 +398,14 @@ func (r *KeycloakIdentityProviderReconciler) SetupWithManager(mgr ctrl.Manager) 
 		Watches(
 			&keycloakv1beta1.KeycloakOrganization{},
 			handler.EnqueueRequestsFromMapFunc(r.findIDPsForOrganization),
-		).
-		Complete(r)
+		)
+	return watchRealms(b, r.Client,
+		func() client.ObjectList { return &keycloakv1beta1.KeycloakIdentityProviderList{} },
+		func(o client.Object) (*keycloakv1beta1.ResourceRef, *keycloakv1beta1.ClusterResourceRef) {
+			idp := o.(*keycloakv1beta1.KeycloakIdentityProvider)
+			return idp.Spec.RealmRef, idp.Spec.ClusterRealmRef
+		},
+	).Complete(telemetry.WrapReconciler("KeycloakIdentityProvider", r))
 }
 
 // findIDPsForSecret maps a Secret to the KeycloakIdentityProviders that reference it via configSecretRef

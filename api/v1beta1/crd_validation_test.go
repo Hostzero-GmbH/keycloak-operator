@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -51,6 +52,9 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 	clientID := "client-id"
 	mapperName := "mapper"
 	groupName := "group"
+	componentName := "mapper"
+	userName := "alice"
+	groupPath := "/parent/group"
 
 	tests := []struct {
 		name        string
@@ -103,6 +107,77 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 			wantErrText: "exactly one of realmRef, clusterRealmRef, or clientRef must be set",
 		},
 		{
+			name: "KeycloakUser accepts an inline initial password",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-password-value", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef:        &ResourceRef{Name: "realm"},
+					Username:        &userName,
+					InitialPassword: &InitialPassword{Value: "s3cret"},
+				},
+			},
+		},
+		{
+			name: "KeycloakUser accepts an initial password from a Secret",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-password-ref", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef:        &ResourceRef{Name: "realm"},
+					Username:        &userName,
+					InitialPassword: &InitialPassword{SecretRef: &InitialPasswordSecretRefSpec{Name: "pw"}},
+				},
+			},
+		},
+		{
+			name: "KeycloakUser rejects an initial password with value and secretRef",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-password-both", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef: &ResourceRef{Name: "realm"},
+					Username: &userName,
+					InitialPassword: &InitialPassword{
+						Value:     "s3cret",
+						SecretRef: &InitialPasswordSecretRefSpec{Name: "pw"},
+					},
+				},
+			},
+			wantErrText: "exactly one of value or secretRef must be set",
+		},
+		{
+			name: "KeycloakUser rejects an initial password with neither value nor secretRef",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-password-none", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef:        &ResourceRef{Name: "realm"},
+					Username:        &userName,
+					InitialPassword: &InitialPassword{Temporary: true},
+				},
+			},
+			wantErrText: "exactly one of value or secretRef must be set",
+		},
+		{
+			name: "KeycloakUser accepts initial required actions for a realm user",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-actions", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef:               &ResourceRef{Name: "realm"},
+					Username:               &userName,
+					InitialRequiredActions: []string{"UPDATE_PASSWORD"},
+				},
+			},
+		},
+		{
+			name: "KeycloakUser rejects initial required actions for a service account",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-sa-initial-actions", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					ClientRef:              clientRef,
+					InitialRequiredActions: []string{"UPDATE_PASSWORD"},
+				},
+			},
+			wantErrText: "spec.initialRequiredActions cannot be combined with spec.clientRef",
+		},
+		{
 			name: "KeycloakProtocolMapper rejects both parents",
 			object: &KeycloakProtocolMapper{
 				ObjectMeta: metav1.ObjectMeta{Name: "mapper-both", Namespace: namespace},
@@ -139,7 +214,39 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 					Role: &RoleDefinition{Name: "role"},
 				},
 			},
-			wantErrText: "exactly one of userRef, groupRef, or serviceAccountRef must be set",
+			wantErrText: "exactly one of userRef, groupRef, existingGroup, or serviceAccountRef must be set",
+		},
+		{
+			name: "KeycloakRoleMapping accepts an existing group by path",
+			object: &KeycloakRoleMapping{
+				ObjectMeta: metav1.ObjectMeta{Name: "mapping-inline-group", Namespace: namespace},
+				Spec: KeycloakRoleMappingSpec{
+					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Path: groupPath, RealmRef: &ResourceRef{Name: "realm"}}},
+					Role:    &RoleDefinition{Name: "role"},
+				},
+			},
+		},
+		{
+			name: "KeycloakRoleMapping rejects a relative group path",
+			object: &KeycloakRoleMapping{
+				ObjectMeta: metav1.ObjectMeta{Name: "mapping-group-relative", Namespace: namespace},
+				Spec: KeycloakRoleMappingSpec{
+					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Path: "parent/group", RealmRef: &ResourceRef{Name: "realm"}}},
+					Role:    &RoleDefinition{Name: "role"},
+				},
+			},
+			wantErrText: "spec.subject.existingGroup.path",
+		},
+		{
+			name: "KeycloakRoleMapping rejects group without realm",
+			object: &KeycloakRoleMapping{
+				ObjectMeta: metav1.ObjectMeta{Name: "mapping-group-no-realm", Namespace: namespace},
+				Spec: KeycloakRoleMappingSpec{
+					Subject: RoleMappingSubject{ExistingGroup: &ExistingGroupRef{Path: groupPath}},
+					Role:    &RoleDefinition{Name: "role"},
+				},
+			},
+			wantErrText: "exactly one of realmRef or clusterRealmRef must be set",
 		},
 		{
 			name: "KeycloakRoleMapping accepts a service account subject alone",
@@ -159,7 +266,7 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 					Role: &RoleDefinition{Name: "role"},
 				},
 			},
-			wantErrText: "exactly one of userRef, groupRef, or serviceAccountRef must be set",
+			wantErrText: "exactly one of userRef, groupRef, existingGroup, or serviceAccountRef must be set",
 		},
 		{
 			name: "KeycloakGroup accepts a parent group alone",
@@ -195,6 +302,149 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 				},
 			},
 			wantErrText: "exactly one of realmRef, clusterRealmRef, or parentGroupRef must be set",
+		},
+		{
+			name: "KeycloakComponent accepts a parent component reference",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-parent", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:               &componentName,
+					ParentComponentRef: &ResourceRef{Name: "ldap"},
+					Definition:         runtime.RawExtension{Raw: []byte(`{"providerId":"user-attribute-ldap-mapper"}`)},
+				},
+			},
+		},
+		{
+			name: "KeycloakComponent rejects realm and parent component references together",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-realm-and-parent", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:               &componentName,
+					RealmRef:           &ResourceRef{Name: "realm"},
+					ParentComponentRef: &ResourceRef{Name: "ldap"},
+					Definition:         runtime.RawExtension{Raw: []byte(`{"providerId":"user-attribute-ldap-mapper"}`)},
+				},
+			},
+			wantErrText: "exactly one of realmRef, clusterRealmRef, or parentComponentRef must be set",
+		},
+		{
+			name: "KeycloakComponent rejects no parent reference",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-none", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:       &componentName,
+					Definition: runtime.RawExtension{Raw: []byte(`{"providerId":"ldap"}`)},
+				},
+			},
+			wantErrText: "exactly one of realmRef, clusterRealmRef, or parentComponentRef must be set",
+		},
+		{
+			name: "KeycloakComponent accepts configSecretRefs with name",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-ref-name", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:             &componentName,
+					RealmRef:         &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{{Name: "tls", Key: "tls.key", ConfigKey: "privateKey"}},
+					Definition:       runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+		},
+		{
+			name: "KeycloakComponent accepts configSecretRefs with deprecated secretName",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-ref-secretname", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:             &componentName,
+					RealmRef:         &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{{SecretName: "tls", Key: "tls.key", ConfigKey: "privateKey"}},
+					Definition:       runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+		},
+		{
+			name: "KeycloakComponent rejects configSecretRefs with name and secretName",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-ref-both", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:             &componentName,
+					RealmRef:         &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{{Name: "tls", SecretName: "tls", Key: "tls.key", ConfigKey: "privateKey"}},
+					Definition:       runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+			wantErrText: "exactly one of name or secretName (deprecated) must be set",
+		},
+		{
+			name: "KeycloakComponent rejects configSecretRefs without a Secret name",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-ref-none", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:             &componentName,
+					RealmRef:         &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{{Key: "tls.key", ConfigKey: "privateKey"}},
+					Definition:       runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+			wantErrText: "exactly one of name or secretName (deprecated) must be set",
+		},
+		{
+			name: "KeycloakUserCredential accepts userSecret.name",
+			object: &KeycloakUserCredential{
+				ObjectMeta: metav1.ObjectMeta{Name: "cred-name", Namespace: namespace},
+				Spec: KeycloakUserCredentialSpec{
+					UserRef:    ResourceRef{Name: "user"},
+					UserSecret: CredentialSecretSpec{Name: "pw"},
+				},
+			},
+		},
+		{
+			name: "KeycloakUserCredential accepts deprecated userSecret.secretName",
+			object: &KeycloakUserCredential{
+				ObjectMeta: metav1.ObjectMeta{Name: "cred-secretname", Namespace: namespace},
+				Spec: KeycloakUserCredentialSpec{
+					UserRef:    ResourceRef{Name: "user"},
+					UserSecret: CredentialSecretSpec{SecretName: "pw"},
+				},
+			},
+		},
+		{
+			name: "KeycloakUserCredential rejects name and secretName",
+			object: &KeycloakUserCredential{
+				ObjectMeta: metav1.ObjectMeta{Name: "cred-both", Namespace: namespace},
+				Spec: KeycloakUserCredentialSpec{
+					UserRef:    ResourceRef{Name: "user"},
+					UserSecret: CredentialSecretSpec{Name: "pw", SecretName: "pw"},
+				},
+			},
+			wantErrText: "exactly one of name or secretName (deprecated) must be set",
+		},
+		{
+			name: "KeycloakUserCredential rejects a userSecret without a Secret name",
+			object: &KeycloakUserCredential{
+				ObjectMeta: metav1.ObjectMeta{Name: "cred-none", Namespace: namespace},
+				Spec: KeycloakUserCredentialSpec{
+					UserRef:    ResourceRef{Name: "user"},
+					UserSecret: CredentialSecretSpec{Create: true},
+				},
+			},
+			wantErrText: "exactly one of name or secretName (deprecated) must be set",
+		},
+		{
+			name: "KeycloakComponent rejects duplicate configSecretRefs targets",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-dup-config-key", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:     &componentName,
+					RealmRef: &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{
+						{Name: "tls", Key: "tls.key", ConfigKey: "privateKey"},
+						{Name: "tls", Key: "tls.crt", ConfigKey: "privateKey"},
+					},
+					Definition: runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+			wantErrText: "Duplicate value",
 		},
 		{
 			name: "RoleDefinition rejects both client selectors",
@@ -289,6 +539,52 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 			}
 		})
 	}
+
+	// Regression: a namespaced KeycloakInstance must not be able to point its
+	// Secret/ConfigMap refs at another namespace. The schema has no such field,
+	// so the API server prunes it.
+	t.Run("KeycloakInstance prunes cross-namespace refs", func(t *testing.T) {
+		obj := &unstructured.Unstructured{}
+		obj.SetGroupVersionKind(GroupVersion.WithKind("KeycloakInstance"))
+		obj.SetName("instance-xns")
+		obj.SetNamespace(namespace)
+		obj.Object["spec"] = map[string]interface{}{
+			"baseUrl": "http://attacker.example",
+			"auth": map[string]interface{}{
+				"passwordGrant": map[string]interface{}{
+					"secretRef": map[string]interface{}{"name": "admin", "namespace": "victim"},
+				},
+			},
+			"tls": map[string]interface{}{
+				"caCert": map[string]interface{}{
+					"secretRef": map[string]interface{}{"name": "ca", "namespace": "victim"},
+				},
+			},
+		}
+		if err := k8sClient.Create(ctx, obj); err != nil {
+			t.Fatalf("create instance: %v", err)
+		}
+		for _, path := range [][]string{
+			{"spec", "auth", "passwordGrant", "secretRef", "namespace"},
+			{"spec", "tls", "caCert", "secretRef", "namespace"},
+		} {
+			if _, found, _ := unstructured.NestedString(obj.Object, path...); found {
+				t.Errorf("%s was persisted; it must be pruned by the schema", strings.Join(path, "."))
+			}
+		}
+	})
+
+	t.Run("KeycloakComponent rejects a parentComponentRef change", func(t *testing.T) {
+		component := &KeycloakComponent{}
+		if err := k8sClient.Get(ctx, client.ObjectKey{Name: "component-parent", Namespace: namespace}, component); err != nil {
+			t.Fatalf("get component: %v", err)
+		}
+		component.Spec.ParentComponentRef = &ResourceRef{Name: "other-ldap"}
+		err := k8sClient.Update(ctx, component)
+		if err == nil || !strings.Contains(err.Error(), "spec.parentComponentRef is immutable") {
+			t.Fatalf("expected immutability error, got %v", err)
+		}
+	})
 }
 
 func ptrTo[T any](v T) *T { return &v }
@@ -299,7 +595,7 @@ func credentialWithGeneration(name, namespace string, rules *PasswordGenerationS
 		Spec: KeycloakUserCredentialSpec{
 			UserRef: ResourceRef{Name: "user"},
 			UserSecret: CredentialSecretSpec{
-				SecretName:         name,
+				Name:               name,
 				Create:             true,
 				PasswordGeneration: rules,
 			},

@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/go-resty/resty/v2"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Client provides methods to interact with the Keycloak Admin REST API
@@ -75,6 +76,7 @@ func NewClient(cfg Config, log logr.Logger) *Client {
 	if tlsCfg, ok := buildTLSConfig(cfg, log); ok {
 		httpClient.SetTLSClientConfig(tlsCfg)
 	}
+	httpClient.SetTransport(otelhttp.NewTransport(httpClient.GetClient().Transport))
 
 	return &Client{
 		baseURL:            strings.TrimSuffix(cfg.BaseURL, "/"),
@@ -196,6 +198,12 @@ func (c *Client) request(ctx context.Context) (*resty.Request, error) {
 // ============================================================================
 // Generic CRUD Operations
 // ============================================================================
+
+// IsNotFound reports whether err is an HTTP 404 returned by one of the generic
+// CRUD helpers, whose errors start with the response status ("404 Not Found: …").
+func IsNotFound(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "404")
+}
 
 // Create creates a resource and returns its ID (from Location header)
 func (c *Client) Create(ctx context.Context, path string, body interface{}) (string, error) {
@@ -689,6 +697,20 @@ func (c *Client) GetGroupByName(ctx context.Context, realmName, name string) (*G
 		}
 	}
 	return nil, fmt.Errorf("group not found: %s", name)
+}
+
+// GetGroupByPath finds a group by its full path (e.g. "/parent/child").
+// Each path segment is escaped individually so the separators are preserved.
+func (c *Client) GetGroupByPath(ctx context.Context, realmName, path string) (*GroupRepresentation, error) {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	var group GroupRepresentation
+	if err := c.Get(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/group-by-path/"+strings.Join(segments, "/"), &group); err != nil {
+		return nil, err
+	}
+	return &group, nil
 }
 
 // UpdateGroup updates a group
@@ -1549,6 +1571,7 @@ type OrganizationRepresentation struct {
 	Name        string               `json:"name,omitempty"`
 	Alias       string               `json:"alias,omitempty"`
 	Description string               `json:"description,omitempty"`
+	RedirectURL string               `json:"redirectUrl,omitempty"`
 	Enabled     *bool                `json:"enabled,omitempty"`
 	Domains     []OrganizationDomain `json:"domains,omitempty"`
 	Attributes  map[string][]string  `json:"attributes,omitempty"`
@@ -1575,21 +1598,55 @@ func (c *Client) GetOrganization(ctx context.Context, realmName, orgID string) (
 }
 
 // CreateOrganization creates a new organization
-func (c *Client) CreateOrganization(ctx context.Context, realmName string, org OrganizationRepresentation) (string, error) {
-	return c.Create(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/organizations", org)
+func (c *Client) CreateOrganization(ctx context.Context, realmName string, orgDef json.RawMessage) (string, error) {
+	return c.Create(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/organizations", orgDef)
 }
 
 // UpdateOrganization updates an existing organization
-func (c *Client) UpdateOrganization(ctx context.Context, realmName string, org OrganizationRepresentation) error {
-	if org.ID == "" {
+func (c *Client) UpdateOrganization(ctx context.Context, realmName, orgID string, orgDef json.RawMessage) error {
+	if orgID == "" {
 		return fmt.Errorf("organization ID is required for update")
 	}
-	return c.Update(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/organizations/"+url.PathEscape(org.ID), org)
+	return c.Update(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/organizations/"+url.PathEscape(orgID), orgDef)
 }
 
 // DeleteOrganization deletes an organization
 func (c *Client) DeleteOrganization(ctx context.Context, realmName, orgID string) error {
 	return c.Delete(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/organizations/"+url.PathEscape(orgID))
+}
+
+// GetOrganizationIdentityProviders lists the identity providers linked to an
+// organization (GET /organizations/{org}/identity-providers). This is the
+// authoritative view of the link on every Keycloak version: 26.8 moved the
+// link to a many-to-many table and no longer reports organizationId on the
+// identity provider representation.
+func (c *Client) GetOrganizationIdentityProviders(ctx context.Context, realmName, orgID string) ([]IdentityProviderRepresentation, error) {
+	var idps []IdentityProviderRepresentation
+	if err := c.Get(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/organizations/"+url.PathEscape(orgID)+"/identity-providers", &idps); err != nil {
+		return nil, err
+	}
+	return idps, nil
+}
+
+// LinkIdentityProviderToOrganization links an existing identity provider to an
+// organization (POST /organizations/{org}/identity-providers). Keycloak expects
+// the alias as a JSON string body and answers 204 without a Location header.
+func (c *Client) LinkIdentityProviderToOrganization(ctx context.Context, realmName, orgID, alias string) error {
+	// A plain Go string would be sent verbatim; the endpoint wants a JSON
+	// string literal, so encode it first.
+	body, err := json.Marshal(alias)
+	if err != nil {
+		return fmt.Errorf("failed to encode identity provider alias: %w", err)
+	}
+	_, err = c.Create(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/organizations/"+url.PathEscape(orgID)+"/identity-providers", json.RawMessage(body))
+	return err
+}
+
+// UnlinkIdentityProviderFromOrganization removes the link between an identity
+// provider and an organization (DELETE /organizations/{org}/identity-providers/{alias}).
+// The identity provider itself is left in place.
+func (c *Client) UnlinkIdentityProviderFromOrganization(ctx context.Context, realmName, orgID, alias string) error {
+	return c.Delete(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/organizations/"+url.PathEscape(orgID)+"/identity-providers/"+url.PathEscape(alias))
 }
 
 // ============================================================================

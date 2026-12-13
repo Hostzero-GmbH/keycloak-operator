@@ -2,12 +2,16 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -130,142 +134,40 @@ func GetKeycloakConfigFromClusterInstance(ctx context.Context, c client.Client, 
 }
 
 // resolvePasswordGrant loads the admin credentials Secret referenced by spec
-// and returns (username, password). The inline Username takes precedence over
-// the value stored under SecretRef.UsernameKey.
-func resolvePasswordGrant(ctx context.Context, c client.Client, spec *keycloakv1beta1.PasswordGrantSpec, defaultNamespace string) (string, string, error) {
-	namespace := defaultNamespace
-	if spec.SecretRef.Namespace != nil {
-		namespace = *spec.SecretRef.Namespace
-	}
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: spec.SecretRef.Name, Namespace: namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get credentials secret: %w", err)
-	}
-
-	usernameKey := spec.SecretRef.UsernameKey
-	if usernameKey == "" {
-		usernameKey = "username"
-	}
-	passwordKey := spec.SecretRef.PasswordKey
-	if passwordKey == "" {
-		passwordKey = "password"
-	}
-
-	var username string
-	if spec.Username != nil && *spec.Username != "" {
-		username = *spec.Username
-	} else if v, ok := secret.Data[usernameKey]; ok {
-		username = string(v)
-	} else {
-		return "", "", fmt.Errorf("username key %q not found in secret", usernameKey)
-	}
-
-	password, ok := secret.Data[passwordKey]
-	if !ok {
-		return "", "", fmt.Errorf("password key %q not found in secret", passwordKey)
-	}
-	return username, string(password), nil
+// from the instance namespace and returns (username, password). The inline
+// Username takes precedence over the value stored under SecretRef.UsernameKey.
+//
+// Secrets are never read from another namespace: a namespaced KeycloakInstance
+// is created with namespace-scoped RBAC, and combined with an attacker-chosen
+// baseUrl a cross-namespace ref would let its creator exfiltrate any Secret in
+// the cluster.
+func resolvePasswordGrant(ctx context.Context, c client.Client, spec *keycloakv1beta1.PasswordGrantSpec, namespace string) (string, string, error) {
+	return passwordGrantFromSecret(ctx, c, namespace, spec.SecretRef.Name, spec.SecretRef.UsernameKey, spec.SecretRef.PasswordKey, spec.Username)
 }
 
 // resolveClientCredentials loads the client-credentials Secret referenced by
-// spec and returns (clientID, clientSecret). The inline ClientID takes
-// precedence over the value stored under SecretRef.ClientIdKey.
-func resolveClientCredentials(ctx context.Context, c client.Client, spec *keycloakv1beta1.ClientCredentialsSpec, defaultNamespace string) (string, string, error) {
-	namespace := defaultNamespace
-	if spec.SecretRef.Namespace != nil {
-		namespace = *spec.SecretRef.Namespace
-	}
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: spec.SecretRef.Name, Namespace: namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get client credentials secret: %w", err)
-	}
-
-	clientIdKey := spec.SecretRef.ClientIdKey
-	if clientIdKey == "" {
-		clientIdKey = "client-id"
-	}
-	clientSecretKey := spec.SecretRef.ClientSecretKey
-	if clientSecretKey == "" {
-		clientSecretKey = "client-secret"
-	}
-
-	var clientID string
-	if spec.ClientID != nil && *spec.ClientID != "" {
-		clientID = *spec.ClientID
-	} else if v, ok := secret.Data[clientIdKey]; ok {
-		clientID = string(v)
-	} else {
-		return "", "", fmt.Errorf("client id key %q not found in secret", clientIdKey)
-	}
-
-	clientSecret, ok := secret.Data[clientSecretKey]
-	if !ok {
-		return "", "", fmt.Errorf("client secret key %q not found in secret", clientSecretKey)
-	}
-	return clientID, string(clientSecret), nil
+// spec from the instance namespace and returns (clientID, clientSecret). The
+// inline ClientID takes precedence over the value stored under
+// SecretRef.ClientIdKey. See resolvePasswordGrant on why the namespace is fixed.
+func resolveClientCredentials(ctx context.Context, c client.Client, spec *keycloakv1beta1.ClientCredentialsSpec, namespace string) (string, string, error) {
+	return clientCredentialsFromSecret(ctx, c, namespace, spec.SecretRef.Name, spec.SecretRef.ClientIdKey, spec.SecretRef.ClientSecretKey, spec.ClientID)
 }
 
 // resolveClusterPasswordGrant is the cluster-scoped variant of
 // resolvePasswordGrant; namespace is required on the SecretRef.
 func resolveClusterPasswordGrant(ctx context.Context, c client.Client, spec *keycloakv1beta1.ClusterPasswordGrantSpec) (string, string, error) {
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: spec.SecretRef.Name, Namespace: spec.SecretRef.Namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get credentials secret: %w", err)
-	}
-
-	usernameKey := spec.SecretRef.UsernameKey
-	if usernameKey == "" {
-		usernameKey = "username"
-	}
-	passwordKey := spec.SecretRef.PasswordKey
-	if passwordKey == "" {
-		passwordKey = "password"
-	}
-
-	var username string
-	if spec.Username != nil && *spec.Username != "" {
-		username = *spec.Username
-	} else if v, ok := secret.Data[usernameKey]; ok {
-		username = string(v)
-	} else {
-		return "", "", fmt.Errorf("username key %q not found in secret", usernameKey)
-	}
-
-	password, ok := secret.Data[passwordKey]
-	if !ok {
-		return "", "", fmt.Errorf("password key %q not found in secret", passwordKey)
-	}
-	return username, string(password), nil
+	return passwordGrantFromSecret(ctx, c, spec.SecretRef.Namespace, spec.SecretRef.Name, spec.SecretRef.UsernameKey, spec.SecretRef.PasswordKey, spec.Username)
 }
 
 // resolveCACert loads a PEM-encoded CA bundle from the referenced Secret or
-// ConfigMap. The CEL XValidation on CACertSource guarantees exactly one of
-// secretRef / configMapRef is set.
-func resolveCACert(ctx context.Context, c client.Client, src *keycloakv1beta1.CACertSource, defaultNamespace string) (string, error) {
+// ConfigMap in the instance namespace. The CEL XValidation on CACertSource
+// guarantees exactly one of secretRef / configMapRef is set. See
+// resolvePasswordGrant on why the namespace is fixed.
+func resolveCACert(ctx context.Context, c client.Client, src *keycloakv1beta1.CACertSource, namespace string) (string, error) {
 	switch {
 	case src.SecretRef != nil:
-		namespace := defaultNamespace
-		if src.SecretRef.Namespace != nil {
-			namespace = *src.SecretRef.Namespace
-		}
-		key := src.SecretRef.Key
-		if key == "" {
-			key = "ca.crt"
-		}
-		secret := &corev1.Secret{}
-		if err := c.Get(ctx, types.NamespacedName{Name: src.SecretRef.Name, Namespace: namespace}, secret); err != nil {
-			return "", fmt.Errorf("failed to get caCert secret: %w", err)
-		}
-		data, ok := secret.Data[key]
-		if !ok {
-			return "", fmt.Errorf("caCert key %q not found in secret %s/%s", key, namespace, src.SecretRef.Name)
-		}
-		return string(data), nil
+		return readSecretKey(ctx, c, namespace, src.SecretRef.Name, src.SecretRef.Key, "ca.crt", "caCert secret")
 	case src.ConfigMapRef != nil:
-		namespace := defaultNamespace
-		if src.ConfigMapRef.Namespace != nil {
-			namespace = *src.ConfigMapRef.Namespace
-		}
 		key := src.ConfigMapRef.Key
 		if key == "" {
 			key = "ca.crt"
@@ -288,19 +190,7 @@ func resolveCACert(ctx context.Context, c client.Client, src *keycloakv1beta1.CA
 func resolveClusterCACert(ctx context.Context, c client.Client, src *keycloakv1beta1.ClusterCACertSource) (string, error) {
 	switch {
 	case src.SecretRef != nil:
-		key := src.SecretRef.Key
-		if key == "" {
-			key = "ca.crt"
-		}
-		secret := &corev1.Secret{}
-		if err := c.Get(ctx, types.NamespacedName{Name: src.SecretRef.Name, Namespace: src.SecretRef.Namespace}, secret); err != nil {
-			return "", fmt.Errorf("failed to get caCert secret: %w", err)
-		}
-		data, ok := secret.Data[key]
-		if !ok {
-			return "", fmt.Errorf("caCert key %q not found in secret %s/%s", key, src.SecretRef.Namespace, src.SecretRef.Name)
-		}
-		return string(data), nil
+		return readSecretKey(ctx, c, src.SecretRef.Namespace, src.SecretRef.Name, src.SecretRef.Key, "ca.crt", "caCert secret")
 	case src.ConfigMapRef != nil:
 		key := src.ConfigMapRef.Key
 		if key == "" {
@@ -323,34 +213,54 @@ func resolveClusterCACert(ctx context.Context, c client.Client, src *keycloakv1b
 // resolveClusterClientCredentials is the cluster-scoped variant of
 // resolveClientCredentials; namespace is required on the SecretRef.
 func resolveClusterClientCredentials(ctx context.Context, c client.Client, spec *keycloakv1beta1.ClusterClientCredentialsSpec) (string, string, error) {
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: spec.SecretRef.Name, Namespace: spec.SecretRef.Namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get client credentials secret: %w", err)
+	return clientCredentialsFromSecret(ctx, c, spec.SecretRef.Namespace, spec.SecretRef.Name, spec.SecretRef.ClientIdKey, spec.SecretRef.ClientSecretKey, spec.ClientID)
+}
+
+// passwordGrantFromSecret reads admin credentials from a Secret. A non-empty
+// inlineUsername takes precedence over the value stored under usernameKey.
+func passwordGrantFromSecret(ctx context.Context, c client.Client, namespace, name, usernameKey, passwordKey string, inlineUsername *string) (string, string, error) {
+	const what = "credentials secret"
+	secret, err := getReferencedSecret(ctx, c, namespace, name, what)
+	if err != nil {
+		return "", "", err
 	}
 
-	clientIdKey := spec.SecretRef.ClientIdKey
-	if clientIdKey == "" {
-		clientIdKey = "client-id"
+	var username string
+	if inlineUsername != nil && *inlineUsername != "" {
+		username = *inlineUsername
+	} else if username, err = secretValue(secret, usernameKey, "username", what); err != nil {
+		return "", "", err
 	}
-	clientSecretKey := spec.SecretRef.ClientSecretKey
-	if clientSecretKey == "" {
-		clientSecretKey = "client-secret"
+
+	password, err := secretValue(secret, passwordKey, "password", what)
+	if err != nil {
+		return "", "", err
+	}
+	return username, password, nil
+}
+
+// clientCredentialsFromSecret reads client credentials from a Secret. A
+// non-empty inlineClientID takes precedence over the value stored under
+// clientIdKey.
+func clientCredentialsFromSecret(ctx context.Context, c client.Client, namespace, name, clientIdKey, clientSecretKey string, inlineClientID *string) (string, string, error) {
+	const what = "client credentials secret"
+	secret, err := getReferencedSecret(ctx, c, namespace, name, what)
+	if err != nil {
+		return "", "", err
 	}
 
 	var clientID string
-	if spec.ClientID != nil && *spec.ClientID != "" {
-		clientID = *spec.ClientID
-	} else if v, ok := secret.Data[clientIdKey]; ok {
-		clientID = string(v)
-	} else {
-		return "", "", fmt.Errorf("client id key %q not found in secret", clientIdKey)
+	if inlineClientID != nil && *inlineClientID != "" {
+		clientID = *inlineClientID
+	} else if clientID, err = secretValue(secret, clientIdKey, "client-id", what); err != nil {
+		return "", "", err
 	}
 
-	clientSecret, ok := secret.Data[clientSecretKey]
-	if !ok {
-		return "", "", fmt.Errorf("client secret key %q not found in secret", clientSecretKey)
+	clientSecret, err := secretValue(secret, clientSecretKey, "client-secret", what)
+	if err != nil {
+		return "", "", err
 	}
-	return clientID, string(clientSecret), nil
+	return clientID, clientSecret, nil
 }
 
 // mergeIDIntoDefinition merges an ID field into a JSON definition
@@ -376,6 +286,36 @@ func mergeIDIntoDefinition(definition json.RawMessage, id *string) json.RawMessa
 	}
 
 	return result
+}
+
+// withDriftKeys appends the names of the keys in which the desired definition
+// differs from Keycloak to the values of an "updating ..." log line. Nothing is
+// appended when no key could be named, for instance because the current state
+// could not be fetched.
+func withDriftKeys(keys []string, keysAndValues ...interface{}) []interface{} {
+	if len(keys) > 0 {
+		keysAndValues = append(keysAndValues, "driftKeys", keys)
+	}
+	return keysAndValues
+}
+
+// findRawByName returns the id and the raw representation of the first item of a
+// raw Keycloak listing whose "name" equals name. An empty id and a nil raw mean
+// that no such item exists, or that it carries no id.
+func findRawByName(items []json.RawMessage, name string) (string, json.RawMessage) {
+	for _, item := range items {
+		var head struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(item, &head); err != nil {
+			continue
+		}
+		if head.Name == name && head.ID != "" {
+			return head.ID, item
+		}
+	}
+	return "", nil
 }
 
 // ptrString is a helper to create a pointer to a string
@@ -427,12 +367,36 @@ func getKeycloakClientForInstance(ctx context.Context, c client.Client, clientMa
 	return kc, instance.Status.Version, nil
 }
 
+// namespaceAllowed reports whether a resource in namespace may reference a
+// cluster-scoped resource carrying the given spec.allowedNamespaces. A nil list
+// allows every namespace; an empty one allows none.
+func namespaceAllowed(allowed *[]string, namespace string) bool {
+	return allowed == nil || slices.Contains(*allowed, namespace)
+}
+
+// checkClusterInstanceAccess rejects a reference from namespace to a
+// ClusterKeycloakInstance whose spec.allowedNamespaces does not list it.
+func checkClusterInstanceAccess(instance *keycloakv1beta1.ClusterKeycloakInstance, namespace string) error {
+	if !namespaceAllowed(instance.Spec.AllowedNamespaces, namespace) {
+		return fmt.Errorf("namespace %s is not allowed to reference ClusterKeycloakInstance %s (spec.allowedNamespaces)", namespace, instance.Name)
+	}
+	return nil
+}
+
 // getKeycloakClientForClusterInstance is the ClusterKeycloakInstance variant of
-// getKeycloakClientForInstance.
-func getKeycloakClientForClusterInstance(ctx context.Context, c client.Client, clientManager *keycloak.ClientManager, name string) (*keycloak.Client, string, error) {
+// getKeycloakClientForInstance. namespace is the namespace of the KeycloakRealm
+// carrying the clusterInstanceRef and is checked against the instance's
+// spec.allowedNamespaces; pass "" for a cluster-scoped referrer, which is not
+// restricted.
+func getKeycloakClientForClusterInstance(ctx context.Context, c client.Client, clientManager *keycloak.ClientManager, name, namespace string) (*keycloak.Client, string, error) {
 	instance := &keycloakv1beta1.ClusterKeycloakInstance{}
 	if err := c.Get(ctx, types.NamespacedName{Name: name}, instance); err != nil {
 		return nil, "", fmt.Errorf("failed to get ClusterKeycloakInstance %s: %w", name, err)
+	}
+	if namespace != "" {
+		if err := checkClusterInstanceAccess(instance, namespace); err != nil {
+			return nil, "", err
+		}
 	}
 	if !instance.Status.Ready {
 		return nil, "", fmt.Errorf("ClusterKeycloakInstance %s is not ready", name)
@@ -466,13 +430,21 @@ type RealmResolution struct {
 // Keycloak admin client, following the realm's instanceRef or
 // clusterInstanceRef. It is the single source of truth for realm reference
 // resolution: controllers must not re-implement it, so that every valid
-// reference combination is supported everywhere. namespace is the namespace of
-// the resource carrying the reference.
+// reference combination is supported everywhere, and so that
+// spec.allowedNamespaces of a ClusterKeycloakRealm or ClusterKeycloakInstance
+// is enforced for every kind. namespace is the namespace of the resource
+// carrying the reference.
 func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.ClientManager, namespace string, realmRef *keycloakv1beta1.ResourceRef, clusterRealmRef *keycloakv1beta1.ClusterResourceRef) (*RealmResolution, error) {
 	if clusterRealmRef != nil {
 		clusterRealm := &keycloakv1beta1.ClusterKeycloakRealm{}
 		if err := c.Get(ctx, types.NamespacedName{Name: clusterRealmRef.Name}, clusterRealm); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil, fmt.Errorf("ClusterKeycloakRealm %s not found", clusterRealmRef.Name)
+			}
 			return nil, fmt.Errorf("failed to get ClusterKeycloakRealm %s: %w", clusterRealmRef.Name, err)
+		}
+		if !namespaceAllowed(clusterRealm.Spec.AllowedNamespaces, namespace) {
+			return nil, fmt.Errorf("namespace %s is not allowed to reference ClusterKeycloakRealm %s (spec.allowedNamespaces)", namespace, clusterRealmRef.Name)
 		}
 		if !clusterRealm.Status.Ready || clusterRealm.Status.RealmName == "" {
 			return nil, fmt.Errorf("ClusterKeycloakRealm %s is not ready", clusterRealmRef.Name)
@@ -483,7 +455,7 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 		var err error
 		switch {
 		case clusterRealm.Spec.ClusterInstanceRef != nil:
-			kc, version, err = getKeycloakClientForClusterInstance(ctx, c, clientManager, clusterRealm.Spec.ClusterInstanceRef.Name)
+			kc, version, err = getKeycloakClientForClusterInstance(ctx, c, clientManager, clusterRealm.Spec.ClusterInstanceRef.Name, "")
 		case clusterRealm.Spec.InstanceRef != nil:
 			kc, version, err = getKeycloakClientForInstance(ctx, c, clientManager, types.NamespacedName{
 				Name:      clusterRealm.Spec.InstanceRef.Name,
@@ -505,6 +477,9 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 	realmKey := types.NamespacedName{Name: realmRef.Name, Namespace: namespace}
 	realm := &keycloakv1beta1.KeycloakRealm{}
 	if err := c.Get(ctx, realmKey, realm); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("KeycloakRealm %s not found", realmKey)
+		}
 		return nil, fmt.Errorf("failed to get KeycloakRealm %s: %w", realmKey, err)
 	}
 	if !realm.Status.Ready || realm.Status.RealmName == "" {
@@ -516,7 +491,7 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 	var err error
 	switch {
 	case realm.Spec.ClusterInstanceRef != nil:
-		kc, version, err = getKeycloakClientForClusterInstance(ctx, c, clientManager, realm.Spec.ClusterInstanceRef.Name)
+		kc, version, err = getKeycloakClientForClusterInstance(ctx, c, clientManager, realm.Spec.ClusterInstanceRef.Name, realm.Namespace)
 	case realm.Spec.InstanceRef != nil:
 		kc, version, err = getKeycloakClientForInstance(ctx, c, clientManager, types.NamespacedName{
 			Name:      realm.Spec.InstanceRef.Name,
@@ -636,12 +611,20 @@ func idpDefinitionsMatch(desired, current json.RawMessage) bool {
 // on that field. If current is null/missing, the realm genuinely has no password
 // stored and the PUT must push it — leave the field intact so the diff fires.
 func realmDefinitionsMatch(desired, current json.RawMessage) bool {
+	keys, err := realmDriftKeys(desired, current)
+	return err == nil && len(keys) == 0
+}
+
+// realmDriftKeys names the top-level keys in which the desired realm differs
+// from the current one, after the masking rules documented on
+// realmDefinitionsMatch have been applied.
+func realmDriftKeys(desired, current json.RawMessage) ([]string, error) {
 	var desiredMap, currentMap map[string]interface{}
 	if err := json.Unmarshal(desired, &desiredMap); err != nil {
-		return false
+		return nil, err
 	}
 	if err := json.Unmarshal(current, &currentMap); err != nil {
-		return false
+		return nil, err
 	}
 
 	if cSmtp, ok := currentMap["smtpServer"].(map[string]interface{}); ok {
@@ -655,13 +638,30 @@ func realmDefinitionsMatch(desired, current json.RawMessage) bool {
 
 	desiredJSON, err := json.Marshal(desiredMap)
 	if err != nil {
-		return false
+		return nil, err
 	}
 	currentJSON, err := json.Marshal(currentMap)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	return definitionsMatch(desiredJSON, currentJSON)
+	return definitionDriftKeys(desiredJSON, currentJSON)
+}
+
+// definitionHash returns a sha256 over the canonicalized (sorted-key) JSON
+// definition. Controllers store the hash of the last successfully applied
+// definition in status: the mask-aware comparators cannot see changes to
+// secret values Keycloak masks on GET, so a hash mismatch is what forces the
+// PUT when the desired secret changed (rotation via configSecretRef /
+// smtpSecretRef or an inline edit).
+func definitionHash(definition json.RawMessage) string {
+	var m interface{}
+	if err := json.Unmarshal(definition, &m); err == nil {
+		if canonical, err := json.Marshal(m); err == nil {
+			definition = canonical
+		}
+	}
+	sum := sha256.Sum256(definition)
+	return hex.EncodeToString(sum[:])
 }
 
 // componentDefinitionsMatch compares two ComponentRepresentations for drift-detection,
@@ -721,15 +721,92 @@ func isMaskedConfigValue(val interface{}) bool {
 	return false
 }
 
+// organizationIgnoredKeys are the keys of an organization definition that
+// Keycloak accepts on create and update and then discards, so they never come
+// back on a read: the id is generated, and members, groups and identity
+// providers are managed through their own endpoints. Sent or compared, they
+// could only keep the organization permanently out of sync. The list is sorted.
+var organizationIgnoredKeys = []string{"groups", "id", "identityProviders", "members"}
+
+// stripIgnoredOrganizationKeys returns definition without the keys Keycloak
+// ignores, and the sorted names of those it carried. A definition that cannot be
+// parsed, or carries none of them, is returned unchanged.
+func stripIgnoredOrganizationKeys(definition json.RawMessage) (json.RawMessage, []string) {
+	var defMap map[string]json.RawMessage
+	if err := json.Unmarshal(definition, &defMap); err != nil {
+		return definition, nil
+	}
+
+	var ignored []string
+	for _, key := range organizationIgnoredKeys {
+		if _, ok := defMap[key]; ok {
+			delete(defMap, key)
+			ignored = append(ignored, key)
+		}
+	}
+	if len(ignored) == 0 {
+		return definition, nil
+	}
+
+	stripped, err := json.Marshal(defMap)
+	if err != nil {
+		return definition, nil
+	}
+	return stripped, ignored
+}
+
+// overlayOrganizationDefinition returns current with every key of desired set
+// on top. Keycloak's organization PUT replaces description, redirectUrl and
+// domains with what the request carries and sets enabled back to true, so
+// sending only the declared keys would clear the ones the resource does not
+// declare, such as a redirect URL set in the Admin Console. If either side
+// cannot be parsed, desired is returned.
+func overlayOrganizationDefinition(current, desired json.RawMessage) json.RawMessage {
+	var currentMap, desiredMap map[string]json.RawMessage
+	if err := json.Unmarshal(current, &currentMap); err != nil {
+		return desired
+	}
+	if err := json.Unmarshal(desired, &desiredMap); err != nil {
+		return desired
+	}
+
+	for _, key := range organizationIgnoredKeys {
+		delete(currentMap, key)
+	}
+	for key, value := range desiredMap {
+		currentMap[key] = value
+	}
+
+	merged, err := json.Marshal(currentMap)
+	if err != nil {
+		return desired
+	}
+	return merged
+}
+
 // organizationDefinitionsMatch reports whether desired matches current,
 // ignoring domains[].verified which Keycloak sets on read.
 func organizationDefinitionsMatch(desired, current json.RawMessage) bool {
+	keys, err := organizationDriftKeys(desired, current)
+	return err == nil && len(keys) == 0
+}
+
+// organizationDriftKeys names the top-level keys in which the desired
+// organization differs from the current one, ignoring domains[].verified as
+// organizationDefinitionsMatch does. A key declared empty is in sync with a
+// current organization that does not have it: Keycloak stores an emptied
+// redirectUrl, or an emptied domains list, as no value and leaves the key out
+// of its answer, so without this the object would be written on every resync.
+// An organization PUT replaces attributes as a whole and Keycloak adds none of
+// its own, so an attribute the definition no longer lists, or an empty map
+// while Keycloak still has attributes, counts as drift.
+func organizationDriftKeys(desired, current json.RawMessage) ([]string, error) {
 	var desiredMap, currentMap map[string]interface{}
 	if err := json.Unmarshal(desired, &desiredMap); err != nil {
-		return false
+		return nil, err
 	}
 	if err := json.Unmarshal(current, &currentMap); err != nil {
-		return false
+		return nil, err
 	}
 
 	stripDomainVerified := func(m map[string]interface{}) {
@@ -746,15 +823,41 @@ func organizationDefinitionsMatch(desired, current json.RawMessage) bool {
 	stripDomainVerified(desiredMap)
 	stripDomainVerified(currentMap)
 
+	for key, value := range desiredMap {
+		if _, present := currentMap[key]; !present && isEmptyDefinitionValue(value) {
+			delete(desiredMap, key)
+		}
+	}
+
 	desiredJSON, err := json.Marshal(desiredMap)
 	if err != nil {
-		return false
+		return nil, err
 	}
 	currentJSON, err := json.Marshal(currentMap)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	return definitionsMatch(desiredJSON, currentJSON)
+	keys, err := definitionDriftKeys(desiredJSON, currentJSON)
+	if err != nil {
+		return nil, err
+	}
+	return withDroppedAttributes(keys, desiredJSON, currentJSON), nil
+}
+
+// isEmptyDefinitionValue reports whether a decoded JSON value is null, an empty
+// string, an empty list or an empty object.
+func isEmptyDefinitionValue(value interface{}) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case []interface{}:
+		return len(v) == 0
+	case map[string]interface{}:
+		return len(v) == 0
+	}
+	return false
 }
 
 // roleCompositesSpec mirrors the "composites" field of a Keycloak
@@ -863,6 +966,69 @@ func stripRealmFlowBindingsForCreate(definition json.RawMessage) (json.RawMessag
 		return definition, false
 	}
 	return result, true
+}
+
+// Keycloak's PUT /admin/realms/{realm} applies most fields only when present,
+// but rebuilds the OAuth2 device, CIBA and PAR configs unconditionally
+// (DefaultExportImportManager.updateRealm), resetting them to defaults when
+// the representation omits them. CIBA/PAR live in `attributes`, and a present
+// `attributes` map replaces the realm's attributes wholesale, so the whole
+// current map is carried over when the definition has none.
+//
+// browserSecurityHeaders is backed by `_browser_header.*` attributes that GET
+// strips from `attributes`; Keycloak < 26.2 removes them when `attributes` is
+// sent without them, so the headers are carried over as well.
+var realmFieldsResetOnUpdate = []string{
+	"oauth2DeviceCodeLifespan",
+	"oauth2DevicePollingInterval",
+	"attributes",
+	"browserSecurityHeaders",
+}
+
+// idFromRaw extracts the id field of a raw Keycloak representation.
+func idFromRaw(raw json.RawMessage) *string {
+	var rep struct {
+		ID *string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		return nil
+	}
+	return rep.ID
+}
+
+// preserveRealmFieldsResetOnUpdate copies realmFieldsResetOnUpdate from the
+// current realm representation into definition where definition does not set
+// them. Unparseable input returns definition unchanged.
+func preserveRealmFieldsResetOnUpdate(definition, current json.RawMessage) json.RawMessage {
+	var defMap, curMap map[string]interface{}
+	if err := json.Unmarshal(definition, &defMap); err != nil {
+		return definition
+	}
+	if err := json.Unmarshal(current, &curMap); err != nil {
+		return definition
+	}
+
+	changed := false
+	for _, field := range realmFieldsResetOnUpdate {
+		if _, ok := defMap[field]; ok {
+			continue
+		}
+		val, ok := curMap[field]
+		if !ok || val == nil {
+			continue
+		}
+		defMap[field] = val
+		changed = true
+	}
+	if !changed {
+		return definition
+	}
+
+	result, err := json.Marshal(defMap)
+	if err != nil {
+		return definition
+	}
+	return result
 }
 
 // flowAliasToKey maps alias-based keys in authenticationFlowBindingOverrides

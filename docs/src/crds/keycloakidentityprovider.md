@@ -153,9 +153,11 @@ spec:
 
 ## Organization Link
 
-To map an identity provider exclusively to an organization, set `organizationRef` to a `KeycloakOrganization` in the same namespace and realm. The operator waits until the organization is ready, then injects its `status.organizationID` as `organizationId` on the identity provider.
+To map an identity provider to an organization, set `organizationRef` to a `KeycloakOrganization` in the same namespace and realm. The operator waits until the organization is ready, creates or updates the identity provider, and then links it through the organization's identity-provider endpoint (`POST /admin/realms/{realm}/organizations/{id}/identity-providers`). On every reconcile it checks the organization's linked providers and re-links the identity provider if the link is missing. The linked organization's ID is recorded in `status.organizationID`.
 
-This requires **Keycloak 26.0.0 or later**. Do not set `organizationId` inside `definition` — that field is rejected with `Ready=False` and reason `InvalidDefinition`. Organizations created outside the operator can be adopted with a `KeycloakOrganization` CR, then referenced here.
+Changing `organizationRef` to another organization unlinks the identity provider from the previous one before linking it to the new one. Removing `organizationRef` unlinks it and clears `status.organizationID`; the identity provider itself is kept.
+
+This requires **Keycloak 26.0.0 or later**. Do not set `organizationId` or `organizationLinks` inside `definition` — both are rejected with `Ready=False` and reason `InvalidDefinition`. Keycloak 26.8 moved identity-provider-to-organization links to a many-to-many model and ignores `organizationId` on the identity provider representation entirely, which is why the operator uses the organization endpoints instead; they behave the same on 26.0 and 26.8. From the operator's side an identity provider is linked to at most one organization: `organizationRef` is a single reference, and links to other organizations made outside the operator are left untouched. Organizations created outside the operator can be adopted with a `KeycloakOrganization` CR, then referenced here.
 
 ```yaml
 apiVersion: keycloak.hostzero.com/v1beta1
@@ -176,7 +178,7 @@ spec:
       tokenUrl: https://sso.acme.example.com/token
 ```
 
-The organization and identity provider must reference the same realm CR (`realmRef` or `clusterRealmRef`). A mismatch sets `Ready=False` with reason `OrganizationRealmMismatch`. If the organization is missing or not yet ready, the identity provider soft-waits with reason `OrganizationNotReady`.
+The organization and identity provider must reference the same realm CR (`realmRef` or `clusterRealmRef`). A mismatch sets `Ready=False` with reason `OrganizationRealmMismatch`. If the organization is missing or not yet ready, the identity provider soft-waits with reason `OrganizationNotReady`. If Keycloak rejects the link or unlink call, the status reports reason `OrganizationLinkFailed` and the operator retries.
 
 ## Config from Secret
 
@@ -213,6 +215,55 @@ Every key-value pair in the referenced Secret is merged into `definition.config`
 The Secret must exist in the same namespace as the `KeycloakIdentityProvider`. When the Secret changes, the operator automatically re-reconciles the identity provider to pick up the new values.
 
 The same `configSecretRef` field is available on other CRs that have `definition.config`. See [Secret references](./secrets.md).
+
+### Realm-to-realm brokering
+
+To broker logins from one realm into another on the same Keycloak, point a `keycloak-oidc` identity provider in the target realm at a confidential [KeycloakClient](./keycloakclient.md) in the source realm. The client's `clientSecretRef` Secret can be fed straight into `configSecretRef`, but only if its keys are named after Keycloak's IdP config keys. The defaults (`client-id` / `client-secret`) do not match: `configSecretRef` merges Secret keys verbatim, so Keycloak would store them as unrelated config entries, the IdP would have no `clientId` / `clientSecret`, and the secret value would be returned unmasked by the admin API. Set `clientIdKey` and `clientSecretKey` on the client instead:
+
+```yaml
+apiVersion: keycloak.hostzero.com/v1beta1
+kind: KeycloakClient
+metadata:
+  name: target-broker
+spec:
+  realmRef:
+    name: source-realm
+  clientId: target-broker
+  clientSecretRef:
+    name: target-broker-oidc
+    clientIdKey: clientId          # match Keycloak IdP config keys
+    clientSecretKey: clientSecret
+  definition:
+    publicClient: false
+    standardFlowEnabled: true
+    redirectUris:
+      - https://keycloak.example.com/realms/target-realm/broker/source/endpoint
+---
+apiVersion: keycloak.hostzero.com/v1beta1
+kind: KeycloakIdentityProvider
+metadata:
+  name: target-idp-source
+spec:
+  realmRef:
+    name: target-realm
+  alias: source
+  configSecretRef:
+    name: target-broker-oidc
+  definition:
+    providerId: keycloak-oidc
+    enabled: true
+    config:
+      issuer: https://keycloak.example.com/realms/source-realm
+      authorizationUrl: https://keycloak.example.com/realms/source-realm/protocol/openid-connect/auth
+      tokenUrl: https://keycloak.example.com/realms/source-realm/protocol/openid-connect/token
+      jwksUrl: https://keycloak.example.com/realms/source-realm/protocol/openid-connect/certs
+      useJwksUrl: "true"
+      validateSignature: "true"
+```
+
+Both CRs can be applied together. The identity provider reports `ConfigSecretError` until the client has written its Secret, then reconciles automatically; rotating the client secret propagates to the identity provider the same way.
+
+Pick the key names before the Secret is first created. Changing `clientSecretKey` on a client whose Secret still carries the old key fails with `SecretError` (`key "clientSecret" not found`); delete the Secret and the operator re-materialises it from Keycloak with the new key names.
 
 ## Token Exchange Permission
 
@@ -302,6 +353,6 @@ kubectl get kcidp
 ## Notes
 
 - Use `configSecretRef` to store sensitive values like `clientId` and `clientSecret` in a Kubernetes Secret (see [Config from Secret](#config-from-secret) and [Secret references](./secrets.md))
-- Use `organizationRef` to bind the identity provider to a [KeycloakOrganization](./keycloakorganization.md) (Keycloak 26+). Do not set `organizationId` in `definition`.
+- Use `organizationRef` to bind the identity provider to a [KeycloakOrganization](./keycloakorganization.md) (Keycloak 26+). Do not set `organizationId` or `organizationLinks` in `definition`.
 - Consider using `syncMode: IMPORT` to import users on first login
 - Mappers must be managed via [KeycloakIdentityProviderMapper](./keycloakidentityprovidermapper.md). Embedding `mappers` inside this CR's `definition` is silently ignored by Keycloak on update — the field is only consumed during realm import.

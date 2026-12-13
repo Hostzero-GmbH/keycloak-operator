@@ -4,7 +4,7 @@
 
 > **`spec.realmName` is immutable once set.** A realm rename in Keycloak is destructive and would orphan the realm, so the value is locked after the first time it is set (the one-time migration from unset to a value is permitted).
 
-The `ClusterKeycloakRealm` resource defines a Keycloak realm at the **cluster level**, making it accessible to resources in any namespace.
+The `ClusterKeycloakRealm` resource defines a Keycloak realm at the **cluster level**, making it accessible to resources in any namespace, or only in the namespaces listed in [`spec.allowedNamespaces`](#restricting-namespaces).
 
 ## Overview
 
@@ -88,6 +88,7 @@ spec:
 | `instanceRef.namespace` | string | Namespace of the KeycloakInstance | Required if instanceRef |
 | `realmName` | string | Realm name in Keycloak (must not conflict with a `realm` key in definition) | Yes |
 | `definition` | object | Keycloak RealmRepresentation | Yes |
+| `allowedNamespaces` | []string | Namespaces whose resources may reference this realm. Omitted: every namespace. Empty list: none. See [Restricting namespaces](#restricting-namespaces) | No |
 
 ### Definition Fields
 
@@ -177,7 +178,7 @@ spec:
     enabled: true
     displayName: ACME Corporation
 ---
-# Clients can be in any namespace
+# Clients can be in any namespace, unless the realm sets allowedNamespaces
 apiVersion: keycloak.hostzero.com/v1beta1
 kind: KeycloakClient
 metadata:
@@ -230,7 +231,7 @@ spec:
 
 ## Referencing from Namespaced Resources
 
-Resources in any namespace can reference a `ClusterKeycloakRealm`:
+Resources in any namespace can reference a `ClusterKeycloakRealm`, unless it [restricts namespaces](#restricting-namespaces):
 
 ```yaml
 # KeycloakClient in namespace-a
@@ -260,13 +261,55 @@ spec:
     # ...
 ```
 
+## Restricting namespaces
+
+By default, a resource in **any** namespace can reference a `ClusterKeycloakRealm` through `clusterRealmRef`. That is more access than it looks like. The operator acts on Keycloak with its own admin credentials, so whoever can create its resources against a realm is in practice an administrator of that realm:
+
+- a `KeycloakUser` plus a `KeycloakRoleMapping` creates a user and grants it any role, including the `realm-management` roles such as `realm-admin`
+- a `KeycloakRoleMapping` on a group grants a role to every member of that group
+- a `KeycloakGroup` or `KeycloakClient` that names a group or client already present in the realm takes over managing it, and deleting the resource deletes that object
+
+Namespace-scoped RBAC does not limit this, because the reference crosses the namespace boundary. Unless everyone who can create these resources in any namespace of the cluster is trusted with the realm, list the namespaces that may use it:
+
+```yaml
+apiVersion: keycloak.hostzero.com/v1beta1
+kind: ClusterKeycloakRealm
+metadata:
+  name: shared-realm
+spec:
+  clusterInstanceRef:
+    name: central-keycloak
+  realmName: shared
+  allowedNamespaces:
+    - team-a
+    - team-b
+  definition:
+    enabled: true
+```
+
+| `allowedNamespaces` | Who may use `clusterRealmRef` |
+|---------------------|-------------------------------|
+| omitted | Resources in every namespace (the default, for backward compatibility) |
+| `[team-a, team-b]` | Resources in `team-a` and `team-b` only |
+| `[]` | No namespace |
+
+A resource in a namespace that is not listed is not reconciled: it reports `Ready: false` with a message saying that its namespace is not allowed to reference the realm, and nothing is created, changed or deleted in Keycloak on its behalf. This also applies to a resource that was reconciled before its namespace was removed from the list; the objects it created stay in Keycloak, and deleting the resource afterwards does not remove them.
+
+The list is only as strong as the RBAC around it. Combine it with these rules:
+
+- Grant `create`/`update` on `ClusterKeycloakRealm` and `ClusterKeycloakInstance` to cluster administrators only. Whoever can edit the list can lift the restriction.
+- Grant the namespaced kinds through a `RoleBinding` in each allowed namespace, and only to the users who should administer the realm. Avoid a `ClusterRoleBinding` for them.
+- Remember that a subject who can create namespaces, or create these resources in an allowed namespace, is inside the boundary.
+
+A namespaced [`KeycloakRealm`](keycloakrealm.md) can only be referenced from its own namespace and needs no list.
+
 ## Comparison with KeycloakRealm
 
 | Aspect | KeycloakRealm | ClusterKeycloakRealm |
 |--------|---------------|----------------------|
 | Scope | Namespaced | Cluster |
 | Instance ref | Same namespace or cross-namespace | Cluster or any namespaced |
-| Accessible from | Same namespace | Any namespace |
+| Accessible from | Same namespace | Any namespace, or those in `allowedNamespaces` |
 | Short name | `kcrm` | `ckcrm` |
 | Use case | Single namespace | Multi-namespace/platform |
 
