@@ -339,6 +339,98 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 			wantErrText: "exactly one of realmRef, clusterRealmRef, or parentComponentRef must be set",
 		},
 		{
+			name: "KeycloakComponent accepts configSecretRefs with name",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-ref-name", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:             &componentName,
+					RealmRef:         &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{{Name: "tls", Key: "tls.key", ConfigKey: "privateKey"}},
+					Definition:       runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+		},
+		{
+			name: "KeycloakComponent accepts configSecretRefs with deprecated secretName",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-ref-secretname", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:             &componentName,
+					RealmRef:         &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{{SecretName: "tls", Key: "tls.key", ConfigKey: "privateKey"}},
+					Definition:       runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+		},
+		{
+			name: "KeycloakComponent rejects configSecretRefs with name and secretName",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-ref-both", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:             &componentName,
+					RealmRef:         &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{{Name: "tls", SecretName: "tls", Key: "tls.key", ConfigKey: "privateKey"}},
+					Definition:       runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+			wantErrText: "exactly one of name or secretName (deprecated) must be set",
+		},
+		{
+			name: "KeycloakComponent rejects configSecretRefs without a Secret name",
+			object: &KeycloakComponent{
+				ObjectMeta: metav1.ObjectMeta{Name: "component-ref-none", Namespace: namespace},
+				Spec: KeycloakComponentSpec{
+					Name:             &componentName,
+					RealmRef:         &ResourceRef{Name: "realm"},
+					ConfigSecretRefs: []ConfigSecretRefMapping{{Key: "tls.key", ConfigKey: "privateKey"}},
+					Definition:       runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
+				},
+			},
+			wantErrText: "exactly one of name or secretName (deprecated) must be set",
+		},
+		{
+			name: "KeycloakUserCredential accepts userSecret.name",
+			object: &KeycloakUserCredential{
+				ObjectMeta: metav1.ObjectMeta{Name: "cred-name", Namespace: namespace},
+				Spec: KeycloakUserCredentialSpec{
+					UserRef:    ResourceRef{Name: "user"},
+					UserSecret: CredentialSecretSpec{Name: "pw"},
+				},
+			},
+		},
+		{
+			name: "KeycloakUserCredential accepts deprecated userSecret.secretName",
+			object: &KeycloakUserCredential{
+				ObjectMeta: metav1.ObjectMeta{Name: "cred-secretname", Namespace: namespace},
+				Spec: KeycloakUserCredentialSpec{
+					UserRef:    ResourceRef{Name: "user"},
+					UserSecret: CredentialSecretSpec{SecretName: "pw"},
+				},
+			},
+		},
+		{
+			name: "KeycloakUserCredential rejects name and secretName",
+			object: &KeycloakUserCredential{
+				ObjectMeta: metav1.ObjectMeta{Name: "cred-both", Namespace: namespace},
+				Spec: KeycloakUserCredentialSpec{
+					UserRef:    ResourceRef{Name: "user"},
+					UserSecret: CredentialSecretSpec{Name: "pw", SecretName: "pw"},
+				},
+			},
+			wantErrText: "exactly one of name or secretName (deprecated) must be set",
+		},
+		{
+			name: "KeycloakUserCredential rejects a userSecret without a Secret name",
+			object: &KeycloakUserCredential{
+				ObjectMeta: metav1.ObjectMeta{Name: "cred-none", Namespace: namespace},
+				Spec: KeycloakUserCredentialSpec{
+					UserRef:    ResourceRef{Name: "user"},
+					UserSecret: CredentialSecretSpec{Create: true},
+				},
+			},
+			wantErrText: "exactly one of name or secretName (deprecated) must be set",
+		},
+		{
 			name: "KeycloakComponent rejects duplicate configSecretRefs targets",
 			object: &KeycloakComponent{
 				ObjectMeta: metav1.ObjectMeta{Name: "component-dup-config-key", Namespace: namespace},
@@ -346,8 +438,8 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 					Name:     &componentName,
 					RealmRef: &ResourceRef{Name: "realm"},
 					ConfigSecretRefs: []ConfigSecretRefMapping{
-						{SecretName: "tls", Key: "tls.key", ConfigKey: "privateKey"},
-						{SecretName: "tls", Key: "tls.crt", ConfigKey: "privateKey"},
+						{Name: "tls", Key: "tls.key", ConfigKey: "privateKey"},
+						{Name: "tls", Key: "tls.crt", ConfigKey: "privateKey"},
 					},
 					Definition: runtime.RawExtension{Raw: []byte(`{"providerId":"rsa"}`)},
 				},

@@ -59,10 +59,10 @@ spec:
     name: my-realm
   name: external-signing-key
   configSecretRefs:
-    - secretName: my-tls-secret
+    - name: my-tls-secret
       key: tls.key
       configKey: privateKey
-    - secretName: my-tls-secret
+    - name: my-tls-secret
       key: tls.crt
       configKey: certificate
   definition:
@@ -101,14 +101,13 @@ A field that reads from a Secret has this shape:
 - Where a value may also be given inline, a CEL rule allows exactly one of the two.
 - When the Secret or a key is missing, the resource reports `Ready=False` with a reason ending in `SecretError`, and the Secret is watched so that the resource reconciles when it appears or changes.
 
-### Deprecated shapes
+### Deprecated fields
 
-Three fields name the Secret with `secretName` instead of `name`:
+Two fields used to name the Secret with `secretName`. Both now take `name`:
 
-| Resource | Field |
-|----------|-------|
-| [KeycloakUserCredential](./keycloakusercredential.md) | `userSecret.secretName` |
-| [KeycloakComponent](./keycloakcomponent.md) | `configSecretRefs[].secretName` |
-| [KeycloakInstance](./keycloakinstance.md) | `token.secretName` |
+| Resource | Deprecated | Use instead |
+|----------|------------|-------------|
+| [KeycloakUserCredential](./keycloakusercredential.md) | `userSecret.secretName` | `userSecret.name` |
+| [KeycloakComponent](./keycloakcomponent.md) | `configSecretRefs[].secretName` | `configSecretRefs[].name` |
 
-This shape is deprecated. The fields keep working in `v1beta1` and will be renamed to follow the convention in the next API version.
+`secretName` keeps working in `v1beta1` and will be removed in the next API version. Exactly one of `name` and `secretName` must be set. While a resource still uses `secretName`, the operator logs `deprecated field in use` for it once per change of the resource and after each operator restart.

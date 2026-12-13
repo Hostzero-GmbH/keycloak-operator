@@ -34,10 +34,10 @@ spec:
   # Optional: Map individual Secret keys to specific config keys. Use this when
   # Secret key names don't match Keycloak config names (e.g. cert-manager).
   # configSecretRefs:
-  #   - secretName: my-tls-secret
+  #   - name: my-tls-secret
   #     key: tls.key
   #     configKey: privateKey
-  #   - secretName: my-tls-secret
+  #   - name: my-tls-secret
   #     key: tls.crt
   #     configKey: certificate
 
@@ -156,10 +156,10 @@ spec:
     name: my-realm
   name: external-signing-key
   configSecretRefs:
-    - secretName: my-tls-secret
+    - name: my-tls-secret
       key: tls.key
       configKey: privateKey
-    - secretName: my-tls-secret
+    - name: my-tls-secret
       key: tls.crt
       configKey: certificate
   definition:
@@ -176,7 +176,7 @@ spec:
         - "RS256"
 ```
 
-`configSecretRefs` maps the listed Secret keys to the named config keys, for Secrets whose key names cannot match Keycloak's (cert-manager fixes them to `tls.key` / `tls.crt`). Each injected value is stored as a single-element list, same as `configSecretRef`. Both fields can be combined; a config key that is already set, inline or via `configSecretRef`, is rejected with `ConfigSecretError` rather than overridden. `configKey` is unique per entry.
+`configSecretRefs` maps the listed Secret keys to the named config keys, for Secrets whose key names cannot match Keycloak's (cert-manager fixes them to `tls.key` / `tls.crt`). Each injected value is stored as a single-element list, same as `configSecretRef`. Both fields can be combined; a config key that is already set, inline or via `configSecretRef`, is rejected with `ConfigSecretError` rather than overridden. `configKey` is unique per entry. Each entry names its Secret with `name`; the former `secretName` is deprecated and still accepted.
 
 ### RSA Key Provider
 

@@ -69,7 +69,7 @@ func (r *KeycloakUserCredentialReconciler) Reconcile(ctx context.Context, req ct
 			if cred.Status.SecretCreated {
 				secret := &corev1.Secret{}
 				secretName := types.NamespacedName{
-					Name:      cred.Spec.UserSecret.SecretName,
+					Name:      cred.Spec.UserSecret.SecretRefName(),
 					Namespace: cred.Namespace,
 				}
 				if err := r.Get(ctx, secretName, secret); err == nil {
@@ -94,6 +94,10 @@ func (r *KeycloakUserCredentialReconciler) Reconcile(ctx context.Context, req ct
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{Requeue: true}, nil
+	}
+
+	if cred.Spec.UserSecret.UsesDeprecatedSecretName() {
+		warnDeprecatedField(ctx, cred, "spec.userSecret.secretName", "spec.userSecret.name")
 	}
 
 	// Get the referenced user
@@ -186,7 +190,7 @@ func (r *KeycloakUserCredentialReconciler) getKeycloakClient(ctx context.Context
 
 func (r *KeycloakUserCredentialReconciler) ensureSecret(ctx context.Context, cred *keycloakv1beta1.KeycloakUserCredential, user *keycloakv1beta1.KeycloakUser) (*corev1.Secret, bool, error) {
 	secretName := types.NamespacedName{
-		Name:      cred.Spec.UserSecret.SecretName,
+		Name:      cred.Spec.UserSecret.SecretRefName(),
 		Namespace: cred.Namespace,
 	}
 
@@ -231,7 +235,7 @@ func (r *KeycloakUserCredentialReconciler) ensureSecret(ctx context.Context, cre
 
 	secret = &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      cred.Spec.UserSecret.SecretName,
+			Name:      cred.Spec.UserSecret.SecretRefName(),
 			Namespace: cred.Namespace,
 			Labels: map[string]string{
 				"app.kubernetes.io/managed-by": "keycloak-operator",
@@ -334,7 +338,7 @@ func (r *KeycloakUserCredentialReconciler) findCredentialsForSecret(ctx context.
 	var requests []reconcile.Request
 	for _, cred := range credList.Items {
 		// Check if this credential references this secret
-		if cred.Spec.UserSecret.SecretName == secret.Name {
+		if cred.Spec.UserSecret.SecretRefName() == secret.Name {
 			log.V(1).Info("secret changed, triggering reconcile",
 				"secret", secret.Name,
 				"credential", cred.Name,

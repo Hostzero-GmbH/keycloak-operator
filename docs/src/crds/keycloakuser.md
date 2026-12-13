@@ -132,7 +132,7 @@ spec:
   userRef:
     name: john-doe
   userSecret:
-    secretName: john-doe-password
+    name: john-doe-password
     create: true  # Generate a password and create the secret
 ```
 

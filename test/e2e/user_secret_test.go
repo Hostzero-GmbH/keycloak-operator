@@ -108,8 +108,8 @@ func TestKeycloakUserSecretE2E(t *testing.T) {
 			Spec: keycloakv1beta1.KeycloakUserCredentialSpec{
 				UserRef: keycloakv1beta1.ResourceRef{Name: userName},
 				UserSecret: keycloakv1beta1.CredentialSecretSpec{
-					SecretName: secretName,
-					Create:     true,
+					Name:   secretName,
+					Create: true,
 				},
 			},
 		}

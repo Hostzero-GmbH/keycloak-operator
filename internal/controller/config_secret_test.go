@@ -122,7 +122,8 @@ func TestApplyConfigSecretMappings(t *testing.T) {
 
 	t.Run("maps secret keys to config keys", func(t *testing.T) {
 		mappings := []keycloakv1beta1.ConfigSecretRefMapping{
-			{SecretName: "tls-secret", Key: "tls.key", ConfigKey: "privateKey"},
+			{Name: "tls-secret", Key: "tls.key", ConfigKey: "privateKey"},
+			// Deprecated secretName is still read.
 			{SecretName: "tls-secret", Key: "tls.crt", ConfigKey: "certificate"},
 		}
 		in := json.RawMessage(`{"config":{"enabled":["true"]}}`)
@@ -153,7 +154,7 @@ func TestApplyConfigSecretMappings(t *testing.T) {
 
 	t.Run("rejects config key already present in definition", func(t *testing.T) {
 		mappings := []keycloakv1beta1.ConfigSecretRefMapping{
-			{SecretName: "tls-secret", Key: "tls.key", ConfigKey: "privateKey"},
+			{Name: "tls-secret", Key: "tls.key", ConfigKey: "privateKey"},
 		}
 		in := json.RawMessage(`{"config":{"privateKey":["inline-value"]}}`)
 		_, err := applyConfigSecretMappings(context.Background(), cl, "ns", mappings, in)
@@ -164,7 +165,7 @@ func TestApplyConfigSecretMappings(t *testing.T) {
 
 	t.Run("missing secret returns error", func(t *testing.T) {
 		mappings := []keycloakv1beta1.ConfigSecretRefMapping{
-			{SecretName: "missing-secret", Key: "key", ConfigKey: "cfg"},
+			{Name: "missing-secret", Key: "key", ConfigKey: "cfg"},
 		}
 		_, err := applyConfigSecretMappings(context.Background(), cl, "ns", mappings, json.RawMessage(`{}`))
 		if err == nil {
@@ -174,7 +175,7 @@ func TestApplyConfigSecretMappings(t *testing.T) {
 
 	t.Run("missing key in secret returns error", func(t *testing.T) {
 		mappings := []keycloakv1beta1.ConfigSecretRefMapping{
-			{SecretName: "tls-secret", Key: "nonexistent", ConfigKey: "cfg"},
+			{Name: "tls-secret", Key: "nonexistent", ConfigKey: "cfg"},
 		}
 		_, err := applyConfigSecretMappings(context.Background(), cl, "ns", mappings, json.RawMessage(`{}`))
 		if err == nil {
@@ -194,7 +195,8 @@ func TestFindComponentsForSecret(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "rsa-external", Namespace: "ns"},
 		Spec: keycloakv1beta1.KeycloakComponentSpec{
 			ConfigSecretRefs: []keycloakv1beta1.ConfigSecretRefMapping{
-				{SecretName: "other-secret", Key: "key", ConfigKey: "cfg"},
+				{Name: "other-secret", Key: "key", ConfigKey: "cfg"},
+				// Deprecated secretName is still matched.
 				{SecretName: "tls-secret", Key: "tls.key", ConfigKey: "privateKey"},
 			},
 		},
@@ -206,7 +208,7 @@ func TestFindComponentsForSecret(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "rsa-other", Namespace: "ns"},
 		Spec: keycloakv1beta1.KeycloakComponentSpec{
 			ConfigSecretRefs: []keycloakv1beta1.ConfigSecretRefMapping{
-				{SecretName: "other-secret", Key: "key", ConfigKey: "cfg"},
+				{Name: "other-secret", Key: "key", ConfigKey: "cfg"},
 			},
 		},
 	}
@@ -214,7 +216,7 @@ func TestFindComponentsForSecret(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "rsa-wrong-ns", Namespace: "other"},
 		Spec: keycloakv1beta1.KeycloakComponentSpec{
 			ConfigSecretRefs: []keycloakv1beta1.ConfigSecretRefMapping{
-				{SecretName: "tls-secret", Key: "tls.key", ConfigKey: "privateKey"},
+				{Name: "tls-secret", Key: "tls.key", ConfigKey: "privateKey"},
 			},
 		},
 	}

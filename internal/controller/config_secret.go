@@ -61,7 +61,7 @@ func applyConfigSecretMappings(ctx context.Context, c client.Client, namespace s
 		if _, exists := cfg[m.ConfigKey]; exists {
 			return nil, fmt.Errorf("config key %q is already set in definition.config; it cannot also be set via configSecretRefs", m.ConfigKey)
 		}
-		val, err := readSecretKey(ctx, c, namespace, m.SecretName, m.Key, "", "config secret")
+		val, err := readSecretKey(ctx, c, namespace, m.SecretRefName(), m.Key, "", "config secret")
 		if err != nil {
 			return nil, fmt.Errorf("config key %q: %w", m.ConfigKey, err)
 		}
