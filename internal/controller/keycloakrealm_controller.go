@@ -323,30 +323,19 @@ func (r *KeycloakRealmReconciler) updateStatus(ctx context.Context, realm *keycl
 
 func (r *KeycloakRealmReconciler) resolveSmtpSecret(ctx context.Context, realm *keycloakv1beta1.KeycloakRealm) (string, string, error) {
 	ref := realm.Spec.SmtpSecretRef
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: realm.Namespace}, secret); err != nil {
-		return "", "", fmt.Errorf("failed to get SMTP secret %q: %w", ref.Name, err)
+	secret, err := getReferencedSecret(ctx, r.Client, realm.Namespace, ref.Name, "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-
-	userKey := ref.UserKey
-	if userKey == "" {
-		userKey = "user"
+	user, err := secretValue(secret, ref.UserKey, "user", "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-	passwordKey := ref.PasswordKey
-	if passwordKey == "" {
-		passwordKey = "password"
+	password, err := secretValue(secret, ref.PasswordKey, "password", "SMTP secret")
+	if err != nil {
+		return "", "", err
 	}
-
-	user, ok := secret.Data[userKey]
-	if !ok {
-		return "", "", fmt.Errorf("key %q not found in SMTP secret %q", userKey, ref.Name)
-	}
-	password, ok := secret.Data[passwordKey]
-	if !ok {
-		return "", "", fmt.Errorf("key %q not found in SMTP secret %q", passwordKey, ref.Name)
-	}
-
-	return string(user), string(password), nil
+	return user, password, nil
 }
 
 // SetupWithManager sets up the controller with the Manager
@@ -367,24 +356,10 @@ func (r *KeycloakRealmReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // findRealmsForSecret maps a Secret to the KeycloakRealms that reference it via smtpSecretRef
 func (r *KeycloakRealmReconciler) findRealmsForSecret(ctx context.Context, obj client.Object) []reconcile.Request {
 	secret := obj.(*corev1.Secret)
-
-	var realmList keycloakv1beta1.KeycloakRealmList
-	if err := r.List(ctx, &realmList, client.InNamespace(secret.Namespace)); err != nil {
-		return nil
-	}
-
-	var requests []reconcile.Request
-	for _, realm := range realmList.Items {
-		if realm.Spec.SmtpSecretRef != nil && realm.Spec.SmtpSecretRef.Name == secret.Name {
-			requests = append(requests, reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      realm.Name,
-					Namespace: realm.Namespace,
-				},
-			})
-		}
-	}
-	return requests
+	return findReferencingSecret(ctx, r.Client, secret, &keycloakv1beta1.KeycloakRealmList{}, func(o client.Object) bool {
+		ref := o.(*keycloakv1beta1.KeycloakRealm).Spec.SmtpSecretRef
+		return ref != nil && ref.Name == secret.Name
+	})
 }
 
 // findRealmsForAuthenticationFlow requeues the KeycloakRealm that the given

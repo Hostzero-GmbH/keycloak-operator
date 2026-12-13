@@ -16,9 +16,9 @@ import (
 
 // resolveConfigSecret reads all keys from a referenced Secret in namespace.
 func resolveConfigSecret(ctx context.Context, c client.Client, namespace string, ref *keycloakv1beta1.ConfigSecretRef) (map[string]string, error) {
-	secret := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: namespace}, secret); err != nil {
-		return nil, fmt.Errorf("failed to get config secret %q: %w", ref.Name, err)
+	secret, err := getReferencedSecret(ctx, c, namespace, ref.Name, "config secret")
+	if err != nil {
+		return nil, err
 	}
 
 	data := make(map[string]string, len(secret.Data))
@@ -61,15 +61,11 @@ func applyConfigSecretMappings(ctx context.Context, c client.Client, namespace s
 		if _, exists := cfg[m.ConfigKey]; exists {
 			return nil, fmt.Errorf("config key %q is already set in definition.config; it cannot also be set via configSecretRefs", m.ConfigKey)
 		}
-		secret := &corev1.Secret{}
-		if err := c.Get(ctx, types.NamespacedName{Name: m.SecretName, Namespace: namespace}, secret); err != nil {
-			return nil, fmt.Errorf("failed to get secret %q for config key %q: %w", m.SecretName, m.ConfigKey, err)
+		val, err := readSecretKey(ctx, c, namespace, m.SecretName, m.Key, "", "config secret")
+		if err != nil {
+			return nil, fmt.Errorf("config key %q: %w", m.ConfigKey, err)
 		}
-		val, ok := secret.Data[m.Key]
-		if !ok {
-			return nil, fmt.Errorf("secret %q does not contain key %q", m.SecretName, m.Key)
-		}
-		data[m.ConfigKey] = string(val)
+		data[m.ConfigKey] = val
 	}
 
 	return mergeDefinitionConfig(definition, data, true), nil
