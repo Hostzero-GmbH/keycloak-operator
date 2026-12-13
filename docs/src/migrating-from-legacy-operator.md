@@ -12,7 +12,7 @@ This operator needs Keycloak 20 or later. The legacy operator ran the WildFly di
 
 Realms, clients and users live in the Keycloak database and survive the upgrade if you keep the database. What you migrate with this guide is the description of that configuration in Kubernetes. The data stays where it is.
 
-The two operators can be installed side by side. Their API groups differ (`keycloak.org` and `keycloak.hostzero.com`), but three kinds share a name, so `kubectl get keycloakrealm` is ambiguous while both sets of CRDs exist. Use the full resource name:
+The two operators can be installed side by side. Their API groups differ (`keycloak.org` and `keycloak.hostzero.com`), but three kinds share a name. While both sets of CRDs exist, `kubectl get keycloakrealm` lists only one of the two kinds. Use the full resource name:
 
 ```bash
 kubectl get keycloakrealms.keycloak.org              # legacy
@@ -89,7 +89,11 @@ docker run --rm -e KEYCLOAK_PASSWORD -v $(pwd)/manifests:/output \
   --output-dir /output
 ```
 
-Run it once per realm. You can also translate the legacy manifests by hand with the table above, but check the result against Keycloak before you apply it.
+Run it once per realm. The command writes the manifests into one subdirectory per kind.
+
+Roles assigned to a client's service account are not exported. They stay in Keycloak. To manage them, add a [`KeycloakRoleMapping`](./crds/keycloakrolemapping.md) with `subject.serviceAccountRef`.
+
+You can also translate the legacy manifests by hand with the table above, but check the result against Keycloak before you apply it.
 
 ### 3. Add the secrets
 
@@ -97,7 +101,9 @@ The export never contains client secrets, user passwords, identity provider secr
 
 #### Client secrets
 
-The legacy operator wrote each client secret to a Secret whose name starts with `keycloak-client-secret-`, with the keys `CLIENT_ID` and `CLIENT_SECRET`. Applications that read those keys can keep doing so. Copy the Secret under a new name, so it does not depend on the legacy resources, and point the client at the copy:
+An exported `KeycloakClient` names a Secret in `spec.clientSecretRef` that does not exist yet. You can apply it as it is: the operator reads the client's current secret from Keycloak and writes it to that Secret under the keys `client-id` and `client-secret`. The secret in Keycloak does not change.
+
+The legacy operator wrote each client secret to a Secret whose name starts with `keycloak-client-secret-`, with the keys `CLIENT_ID` and `CLIENT_SECRET`. If your applications read those keys, keep them. Copy the Secret under a new name, so it does not depend on the legacy resources, and point the client at the copy:
 
 ```yaml
 apiVersion: keycloak.hostzero.com/v1beta1
@@ -123,11 +129,11 @@ When the Secret exists, the operator reads the client secret from it and sets it
 ### 4. Apply and check
 
 ```bash
-kubectl apply -f manifests/
+kubectl apply -R -f manifests/
 kubectl get keycloakrealms.keycloak.hostzero.com,keycloakclients.keycloak.hostzero.com -n keycloak
 ```
 
-Realms, clients and users that already exist in Keycloak are matched by realm name, client ID and username. The operator takes them over and does not create duplicates. Every resource should reach `Ready`. If one does not, its status message names the reason.
+Realms, clients and users that already exist in Keycloak are matched by realm name, client ID and username. The operator takes them over and does not create duplicates, and user passwords stay as they are. Every resource should reach `Ready`. If one does not, its status message names the reason.
 
 ### 5. Remove the legacy resources
 
