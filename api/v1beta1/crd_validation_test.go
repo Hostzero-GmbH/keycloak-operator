@@ -107,6 +107,55 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 			wantErrText: "exactly one of realmRef, clusterRealmRef, or clientRef must be set",
 		},
 		{
+			name: "KeycloakUser accepts an inline initial password",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-password-value", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef:        &ResourceRef{Name: "realm"},
+					Username:        &userName,
+					InitialPassword: &InitialPassword{Value: "s3cret"},
+				},
+			},
+		},
+		{
+			name: "KeycloakUser accepts an initial password from a Secret",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-password-ref", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef:        &ResourceRef{Name: "realm"},
+					Username:        &userName,
+					InitialPassword: &InitialPassword{SecretRef: &InitialPasswordSecretRefSpec{Name: "pw"}},
+				},
+			},
+		},
+		{
+			name: "KeycloakUser rejects an initial password with value and secretRef",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-password-both", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef: &ResourceRef{Name: "realm"},
+					Username: &userName,
+					InitialPassword: &InitialPassword{
+						Value:     "s3cret",
+						SecretRef: &InitialPasswordSecretRefSpec{Name: "pw"},
+					},
+				},
+			},
+			wantErrText: "exactly one of value or secretRef must be set",
+		},
+		{
+			name: "KeycloakUser rejects an initial password with neither value nor secretRef",
+			object: &KeycloakUser{
+				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-password-none", Namespace: namespace},
+				Spec: KeycloakUserSpec{
+					RealmRef:        &ResourceRef{Name: "realm"},
+					Username:        &userName,
+					InitialPassword: &InitialPassword{Temporary: true},
+				},
+			},
+			wantErrText: "exactly one of value or secretRef must be set",
+		},
+		{
 			name: "KeycloakUser accepts initial required actions for a realm user",
 			object: &KeycloakUser{
 				ObjectMeta: metav1.ObjectMeta{Name: "user-initial-actions", Namespace: namespace},

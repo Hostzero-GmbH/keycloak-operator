@@ -596,91 +596,113 @@ func TestReconcileUserRealmRoles_Noop(t *testing.T) {
 	}
 }
 
-func userWithSecretRefInitialPassword(name, namespace, secretName, secretKey string) *keycloakv1beta1.KeycloakUser {
+func userWithInitialPasswordSecretRef(name, namespace, secretName, passwordKey string) *keycloakv1beta1.KeycloakUser {
 	return &keycloakv1beta1.KeycloakUser{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
 		Spec: keycloakv1beta1.KeycloakUserSpec{
 			InitialPassword: &keycloakv1beta1.InitialPassword{
-				ValueFromSecret: &keycloakv1beta1.InitialPasswordSecretRef{
-					SecretName: secretName,
-					SecretKey:  secretKey,
+				SecretRef: &keycloakv1beta1.InitialPasswordSecretRefSpec{
+					Name:        secretName,
+					PasswordKey: passwordKey,
 				},
 			},
 		},
 	}
 }
 
-func TestResolveInitialPasswordFromSecret_Found(t *testing.T) {
-	secret := mkSecret("user-password", "default", map[string]string{"initial": "s3cret"})
-	s := configSecretScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(secret).Build()
-	r := &KeycloakUserReconciler{Client: cl, Scheme: s}
-
-	got, err := r.resolveInitialPasswordFromSecret(context.Background(),
-		userWithSecretRefInitialPassword("john", "default", "user-password", "initial"))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func TestResolveInitialPassword(t *testing.T) {
+	inline := &keycloakv1beta1.KeycloakUser{
+		ObjectMeta: metav1.ObjectMeta{Name: "john", Namespace: "default"},
+		Spec: keycloakv1beta1.KeycloakUserSpec{
+			InitialPassword: &keycloakv1beta1.InitialPassword{Value: "inline-pw"},
+		},
 	}
-	if got != "s3cret" {
-		t.Errorf("got %q, want %q", got, "s3cret")
+
+	tests := []struct {
+		name    string
+		secret  *corev1.Secret
+		user    *keycloakv1beta1.KeycloakUser
+		want    string
+		wantErr string
+	}{
+		{
+			name: "inline value needs no Secret",
+			user: inline,
+			want: "inline-pw",
+		},
+		{
+			name:   "explicit key",
+			secret: mkSecret("user-password", "default", map[string]string{"initial": "s3cret"}),
+			user:   userWithInitialPasswordSecretRef("john", "default", "user-password", "initial"),
+			want:   "s3cret",
+		},
+		{
+			name:   "empty key falls back to password",
+			secret: mkSecret("user-password", "default", map[string]string{"password": "default-key-pw"}),
+			user:   userWithInitialPasswordSecretRef("john", "default", "user-password", ""),
+			want:   "default-key-pw",
+		},
+		{
+			name:    "missing Secret",
+			user:    userWithInitialPasswordSecretRef("john", "default", "missing-secret", ""),
+			wantErr: "failed to get initial password secret default/missing-secret",
+		},
+		{
+			name:    "missing key",
+			secret:  mkSecret("user-password", "default", map[string]string{"other": "x"}),
+			user:    userWithInitialPasswordSecretRef("john", "default", "user-password", "initial"),
+			wantErr: `key "initial" not found in initial password secret default/user-password`,
+		},
+		{
+			name:    "Secret in another namespace is not read",
+			secret:  mkSecret("user-password", "other-ns", map[string]string{"password": "x"}),
+			user:    userWithInitialPasswordSecretRef("john", "default", "user-password", ""),
+			wantErr: "failed to get initial password secret default/user-password",
+		},
 	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := configSecretScheme(t)
+			b := fake.NewClientBuilder().WithScheme(s)
+			if tt.secret != nil {
+				b = b.WithObjects(tt.secret)
+			}
+			r := &KeycloakUserReconciler{Client: b.Build(), Scheme: s}
 
-func TestResolveInitialPasswordFromSecret_SecretMissing(t *testing.T) {
-	s := configSecretScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(s).Build()
-	r := &KeycloakUserReconciler{Client: cl, Scheme: s}
-
-	_, err := r.resolveInitialPasswordFromSecret(context.Background(),
-		userWithSecretRefInitialPassword("john", "default", "missing-secret", "initial"))
-	if err == nil || !strings.Contains(err.Error(), "missing-secret") {
-		t.Errorf("expected an error mentioning the secret name, got %v", err)
-	}
-}
-
-func TestResolveInitialPasswordFromSecret_KeyMissing(t *testing.T) {
-	secret := mkSecret("user-password", "default", map[string]string{"other": "x"})
-	s := configSecretScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(secret).Build()
-	r := &KeycloakUserReconciler{Client: cl, Scheme: s}
-
-	_, err := r.resolveInitialPasswordFromSecret(context.Background(),
-		userWithSecretRefInitialPassword("john", "default", "user-password", "initial"))
-	if err == nil || !strings.Contains(err.Error(), `"initial"`) {
-		t.Errorf("expected an error mentioning the key name, got %v", err)
-	}
-}
-
-func TestResolveInitialPasswordFromSecret_DefaultKey(t *testing.T) {
-	secret := mkSecret("user-password", "default", map[string]string{"password": "default-key-pw"})
-	s := configSecretScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(secret).Build()
-	r := &KeycloakUserReconciler{Client: cl, Scheme: s}
-
-	// Empty SecretKey must fall back to the "password" key.
-	got, err := r.resolveInitialPasswordFromSecret(context.Background(),
-		userWithSecretRefInitialPassword("john", "default", "user-password", ""))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got != "default-key-pw" {
-		t.Errorf("got %q, want %q", got, "default-key-pw")
+			got, err := r.resolveInitialPassword(context.Background(), tt.user)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("got error %v, want one containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
 func TestFindUsersForInitialPasswordSecret(t *testing.T) {
-	referencing := userWithSecretRefInitialPassword("user-a", "default", "pw-secret", "")
+	pending := userWithInitialPasswordSecretRef("user-a", "default", "pw-secret", "")
 	plain := &keycloakv1beta1.KeycloakUser{
 		ObjectMeta: metav1.ObjectMeta{Name: "user-b", Namespace: "default"},
 		Spec: keycloakv1beta1.KeycloakUserSpec{
 			InitialPassword: &keycloakv1beta1.InitialPassword{Value: "inline"},
 		},
 	}
-	// Same secret name but another namespace: the watch is per-namespace.
-	other := userWithSecretRefInitialPassword("user-c", "other-ns", "pw-secret", "")
+	// Same Secret name but another namespace: references are namespace-local.
+	other := userWithInitialPasswordSecretRef("user-c", "other-ns", "pw-secret", "")
+	// Already created in Keycloak: the Secret is no longer read, so a change
+	// to it must not trigger a reconcile.
+	created := userWithInitialPasswordSecretRef("user-d", "default", "pw-secret", "")
+	created.Status.UserID = "1234"
 
 	s := configSecretScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(referencing, plain, other).Build()
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(pending, plain, other, created).Build()
 	r := &KeycloakUserReconciler{Client: cl, Scheme: s}
 
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "pw-secret", Namespace: "default"}}

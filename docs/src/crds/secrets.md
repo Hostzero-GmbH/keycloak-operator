@@ -83,9 +83,32 @@ Do not use `configSecretRef` for these. They have their own typed fields:
 | [KeycloakClient](./keycloakclient.md) | `clientSecretRef` | OAuth client id / secret |
 | [KeycloakRealm](./keycloakrealm.md) / [ClusterKeycloakRealm](./clusterkeycloakrealm.md) | `smtpSecretRef` | SMTP username and password |
 | [KeycloakUserCredential](./keycloakusercredential.md) | `userSecret` | User password |
-| [KeycloakUser](./keycloakuser.md) | `initialPassword.valueFromSecret` | User initial password |
+| [KeycloakUser](./keycloakuser.md) | `initialPassword.secretRef` | Initial password, read once when the user is created |
 | [KeycloakInstance](./keycloakinstance.md) / [ClusterKeycloakInstance](./clusterkeycloakinstance.md) | `auth.*.secretRef`, `tls.caCert.*` | Operator credentials to Keycloak, CA bundle |
 
 Namespaced resources always read Secrets from their own namespace. Only the
 cluster-scoped `ClusterKeycloakInstance` and `ClusterKeycloakRealm` take a
 `namespace` on their references.
+
+## Conventions for secret fields
+
+A field that reads from a Secret has this shape:
+
+- The field is called `secretRef` when its parent already says what it is for (`initialPassword.secretRef`, `auth.passwordGrant.secretRef`), and `<purpose>SecretRef` when it sits directly in `spec` (`smtpSecretRef`, `clientSecretRef`).
+- The Secret is named by `name`.
+- Each value read from the Secret has its own `<role>Key` field with a default (`passwordKey: password`, `clientIdKey: client-id`). A reference that reads a single value with no obvious role uses `key`.
+- There is no `namespace` field on a namespaced resource. Only cluster-scoped kinds have one, and there it is required.
+- Where a value may also be given inline, a CEL rule allows exactly one of the two.
+- When the Secret or a key is missing, the resource reports `Ready=False` with a reason ending in `SecretError`, and the Secret is watched so that the resource reconciles when it appears or changes.
+
+### Deprecated shapes
+
+Three fields name the Secret with `secretName` instead of `name`:
+
+| Resource | Field |
+|----------|-------|
+| [KeycloakUserCredential](./keycloakusercredential.md) | `userSecret.secretName` |
+| [KeycloakComponent](./keycloakcomponent.md) | `configSecretRefs[].secretName` |
+| [KeycloakInstance](./keycloakinstance.md) | `token.secretName` |
+
+This shape is deprecated. The fields keep working in `v1beta1` and will be renamed to follow the convention in the next API version.

@@ -86,33 +86,35 @@ type KeycloakUserSpec struct {
 }
 
 // InitialPassword defines the initial password for a user
-// +kubebuilder:validation:XValidation:rule="(has(self.value) ? 1 : 0) + (has(self.valueFromSecret) ? 1 : 0) == 1",message="exactly one of value or valueFromSecret must be set"
+// +kubebuilder:validation:XValidation:rule="has(self.value) != has(self.secretRef)",message="exactly one of value or secretRef must be set"
 type InitialPassword struct {
 	// Value is the password value
 	// +optional
 	Value string `json:"value,omitempty"`
 
-	// ValueFromSecret references a Kubernetes Secret holding the password value.
+	// SecretRef references a Kubernetes Secret holding the password value.
+	// The Secret is only read while the user has not been created yet, so it
+	// can be deleted afterwards.
 	// +optional
-	ValueFromSecret *InitialPasswordSecretRef `json:"valueFromSecret,omitempty"`
+	SecretRef *InitialPasswordSecretRefSpec `json:"secretRef,omitempty"`
 
 	// Temporary indicates if the user must change password on first login
 	// +optional
 	Temporary bool `json:"temporary,omitempty"`
 }
 
-// InitialPasswordSecretRef references a Kubernetes Secret holding the initial
-// password of a user. The Secret must be in the same namespace as the user.
-type InitialPasswordSecretRef struct {
-	// SecretName is the name of the Kubernetes Secret
+// InitialPasswordSecretRefSpec references a Kubernetes Secret holding the
+// initial password of a user. The Secret must live in the KeycloakUser
+// namespace.
+type InitialPasswordSecretRefSpec struct {
+	// Name of the Kubernetes Secret
 	// +kubebuilder:validation:Required
-	SecretName string `json:"secretName"`
+	Name string `json:"name"`
 
-	// SecretKey is the key in the Secret holding the password value.
-	// Defaults to "password".
-	// +kubebuilder:default=password
+	// PasswordKey is the key in the secret for the password (defaults to "password")
+	// +kubebuilder:default="password"
 	// +optional
-	SecretKey string `json:"secretKey,omitempty"`
+	PasswordKey string `json:"passwordKey,omitempty"`
 }
 
 // KeycloakUserStatus defines the observed state of KeycloakUser

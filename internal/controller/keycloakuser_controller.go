@@ -99,21 +99,17 @@ func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return r.updateStatus(ctx, user, false, "RealmNotReady", err.Error(), "", false, "")
 	}
 
-	// Resolve the initial password source before creating the user. When it
-	// comes from a Secret, the user is only created once the Secret exists,
-	// so a user is never created without its password.
-	initialPasswordValue := ""
-	if user.Spec.InitialPassword != nil {
-		if user.Spec.InitialPassword.ValueFromSecret != nil {
-			initialPasswordValue, err = r.resolveInitialPasswordFromSecret(ctx, user)
-			if err != nil {
-				RecordError(controllerName, "initial_password_secret_error")
-				res, _ := r.updateStatus(ctx, user, false, "InitialPasswordSecretNotFound", err.Error(), "", false, "")
-				res.RequeueAfter = ErrorRequeueDelay
-				return res, nil
-			}
-		} else {
-			initialPasswordValue = user.Spec.InitialPassword.Value
+	// The initial password is only applied while the user has no stored ID,
+	// so its Secret is only read then and may be deleted once the user exists.
+	// It is resolved before the create so that a missing Secret does not leave
+	// a user in Keycloak that never gets its password.
+	setInitialPassword := user.Spec.InitialPassword != nil && user.Status.UserID == ""
+	initialPassword := ""
+	if setInitialPassword {
+		initialPassword, err = r.resolveInitialPassword(ctx, user)
+		if err != nil {
+			RecordError(controllerName, "secret_error")
+			return r.updateStatus(ctx, user, false, "InitialPasswordSecretError", err.Error(), "", false, "")
 		}
 	}
 
@@ -217,9 +213,9 @@ func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 
 	// Handle initial password if specified
-	if user.Spec.InitialPassword != nil && user.Status.UserID == "" {
+	if setInitialPassword {
 		// Only set password on first creation
-		if err := kc.SetPassword(ctx, realmName, userID, initialPasswordValue, user.Spec.InitialPassword.Temporary); err != nil {
+		if err := kc.SetPassword(ctx, realmName, userID, initialPassword, user.Spec.InitialPassword.Temporary); err != nil {
 			log.Error(err, "failed to set initial password")
 			// Don't fail the reconciliation for password issues
 		}
@@ -729,24 +725,14 @@ func (r *KeycloakUserReconciler) updateStatus(ctx context.Context, user *keycloa
 	return writeStatusIfChanged(ctx, r.Client, user, ready)
 }
 
-// resolveInitialPasswordFromSecret reads the initial password from the
-// Kubernetes Secret referenced by spec.initialPassword.valueFromSecret.
-// The Secret must live in the same namespace as the KeycloakUser.
-func (r *KeycloakUserReconciler) resolveInitialPasswordFromSecret(ctx context.Context, user *keycloakv1beta1.KeycloakUser) (string, error) {
-	ref := user.Spec.InitialPassword.ValueFromSecret
-	secret := &corev1.Secret{}
-	if err := r.Get(ctx, types.NamespacedName{Name: ref.SecretName, Namespace: user.Namespace}, secret); err != nil {
-		return "", fmt.Errorf("failed to get initial password secret %q: %w", ref.SecretName, err)
+// resolveInitialPassword returns the password from spec.initialPassword: the
+// inline value, or the referenced key of the Secret in the user's namespace.
+func (r *KeycloakUserReconciler) resolveInitialPassword(ctx context.Context, user *keycloakv1beta1.KeycloakUser) (string, error) {
+	ip := user.Spec.InitialPassword
+	if ip.SecretRef == nil {
+		return ip.Value, nil
 	}
-	key := ref.SecretKey
-	if key == "" {
-		key = "password"
-	}
-	value, ok := secret.Data[key]
-	if !ok {
-		return "", fmt.Errorf("key %q not found in initial password secret %q", key, ref.SecretName)
-	}
-	return string(value), nil
+	return readSecretKey(ctx, r.Client, user.Namespace, ip.SecretRef.Name, ip.SecretRef.PasswordKey, "password", "initial password secret")
 }
 
 // SetupWithManager sets up the controller with the Manager
@@ -792,22 +778,14 @@ func (r *KeycloakUserReconciler) findUsersForClient(ctx context.Context, obj cli
 	return requests
 }
 
-// findUsersForInitialPasswordSecret maps a Secret to the KeycloakUsers whose
-// initialPassword.valueFromSecret references it.
+// findUsersForInitialPasswordSecret maps a Secret to the KeycloakUsers that
+// still need it: those whose initialPassword.secretRef names it and that have
+// not been created yet.
 func (r *KeycloakUserReconciler) findUsersForInitialPasswordSecret(ctx context.Context, obj client.Object) []reconcile.Request {
 	secret := obj.(*corev1.Secret)
-	var users keycloakv1beta1.KeycloakUserList
-	if err := r.List(ctx, &users, client.InNamespace(secret.Namespace)); err != nil {
-		return nil
-	}
-	var requests []reconcile.Request
-	for _, user := range users.Items {
+	return findReferencingSecret(ctx, r.Client, secret, &keycloakv1beta1.KeycloakUserList{}, func(o client.Object) bool {
+		user := o.(*keycloakv1beta1.KeycloakUser)
 		ip := user.Spec.InitialPassword
-		if ip != nil && ip.ValueFromSecret != nil && ip.ValueFromSecret.SecretName == secret.Name {
-			requests = append(requests, reconcile.Request{
-				NamespacedName: types.NamespacedName{Name: user.Name, Namespace: user.Namespace},
-			})
-		}
-	}
-	return requests
+		return user.Status.UserID == "" && ip != nil && ip.SecretRef != nil && ip.SecretRef.Name == secret.Name
+	})
 }

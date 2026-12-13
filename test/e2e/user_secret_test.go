@@ -157,7 +157,7 @@ func TestKeycloakUserSecretE2E(t *testing.T) {
 	})
 
 	// The initial password is read from a Kubernetes Secret at creation time
-	// (spec.initialPassword.valueFromSecret) and set in Keycloak.
+	// (spec.initialPassword.secretRef) and set in Keycloak.
 	t.Run("InitialPasswordFromSecret", func(t *testing.T) {
 		instanceName, _ := getOrCreateInstance(t)
 		realmName := createTestRealm(t, instanceName, "initialsecret")
@@ -192,10 +192,10 @@ func TestKeycloakUserSecretE2E(t *testing.T) {
 				RealmRef:   &keycloakv1beta1.ResourceRef{Name: realmName},
 				Username:   strPtr(userName),
 				Definition: &userDef,
-				// No SecretKey: exercises the "password" default.
+				// No PasswordKey: exercises the "password" default.
 				InitialPassword: &keycloakv1beta1.InitialPassword{
-					ValueFromSecret: &keycloakv1beta1.InitialPasswordSecretRef{
-						SecretName: secretName,
+					SecretRef: &keycloakv1beta1.InitialPasswordSecretRefSpec{
+						Name: secretName,
 					},
 				},
 			},
@@ -218,6 +218,37 @@ func TestKeycloakUserSecretE2E(t *testing.T) {
 		require.NoError(t, err, "KeycloakUser did not become ready")
 
 		verifyLogin(t, realmName, userName, password)
+
+		// The Secret is only needed for the creation. Once the user exists it
+		// can be deleted without the user going not-ready on a later change.
+		require.NoError(t, k8sClient.Delete(ctx, secret))
+
+		current := &keycloakv1beta1.KeycloakUser{}
+		require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{
+			Name:      kcUser.Name,
+			Namespace: kcUser.Namespace,
+		}, current))
+		changedDef := rawJSON(fmt.Sprintf(`{
+			"email": "%s@example.com",
+			"emailVerified": true,
+			"firstName": "Init",
+			"lastName": "SecretDeleted",
+			"enabled": true
+		}`, userName))
+		current.Spec.Definition = &changedDef
+		require.NoError(t, k8sClient.Update(ctx, current))
+
+		err = wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+			updated := &keycloakv1beta1.KeycloakUser{}
+			if err := k8sClient.Get(ctx, types.NamespacedName{
+				Name:      kcUser.Name,
+				Namespace: kcUser.Namespace,
+			}, updated); err != nil {
+				return false, nil
+			}
+			return updated.Status.Ready && updated.Status.ObservedGeneration == updated.Generation, nil
+		})
+		require.NoError(t, err, "KeycloakUser did not stay ready after its initial password Secret was deleted")
 	})
 
 	// The Secret may appear after the user is created. The operator must not
@@ -249,8 +280,8 @@ func TestKeycloakUserSecretE2E(t *testing.T) {
 				Username:   strPtr(userName),
 				Definition: &userDef,
 				InitialPassword: &keycloakv1beta1.InitialPassword{
-					ValueFromSecret: &keycloakv1beta1.InitialPasswordSecretRef{
-						SecretName: secretName,
+					SecretRef: &keycloakv1beta1.InitialPasswordSecretRefSpec{
+						Name: secretName,
 					},
 				},
 			},
@@ -269,9 +300,9 @@ func TestKeycloakUserSecretE2E(t *testing.T) {
 			}, updated); err != nil {
 				return false, nil
 			}
-			return !updated.Status.Ready && updated.Status.Status == "InitialPasswordSecretNotFound", nil
+			return !updated.Status.Ready && updated.Status.Status == "InitialPasswordSecretError", nil
 		})
-		require.NoError(t, err, "KeycloakUser did not report InitialPasswordSecretNotFound")
+		require.NoError(t, err, "KeycloakUser did not report InitialPasswordSecretError")
 
 		secret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: testNamespace},
