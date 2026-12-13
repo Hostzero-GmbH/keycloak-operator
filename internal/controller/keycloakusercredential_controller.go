@@ -207,7 +207,7 @@ func (r *KeycloakUserCredentialReconciler) ensureSecret(ctx context.Context, cre
 	}
 
 	// Create the secret
-	password, err := r.generatePassword(cred.Spec.UserSecret.PasswordPolicy)
+	password, err := r.generatePassword(cred.Spec.UserSecret.GenerationRules())
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to generate password: %w", err)
 	}
@@ -280,22 +280,22 @@ type passwordClass struct {
 	min   int
 }
 
-// passwordRules resolves the generation rules of a policy: the password length
+// passwordRules resolves the generation rules: the password length
 // and the enabled character classes with their minimum counts. The rules are
 // applied as given. Whether the result satisfies the realm's password policy
 // is up to whoever writes the spec.
-func passwordRules(policy *keycloakv1beta1.PasswordPolicySpec) (int, []passwordClass, error) {
-	if policy == nil {
-		policy = &keycloakv1beta1.PasswordPolicySpec{}
+func passwordRules(rules *keycloakv1beta1.PasswordGenerationSpec) (int, []passwordClass, error) {
+	if rules == nil {
+		rules = &keycloakv1beta1.PasswordGenerationSpec{}
 	}
 
 	length := 24
-	if policy.Length > 0 {
-		length = policy.Length
+	if rules.Length > 0 {
+		length = rules.Length
 	}
 	symbols := passwordDefaultSymbols
-	if policy.Symbols != "" {
-		symbols = policy.Symbols
+	if rules.Symbols != "" {
+		symbols = rules.Symbols
 	}
 
 	candidates := []struct {
@@ -304,10 +304,10 @@ func passwordRules(policy *keycloakv1beta1.PasswordPolicySpec) (int, []passwordC
 		enabled bool
 		min     *int
 	}{
-		{"minLowercase", passwordLowercase, true, policy.MinLowercase},
-		{"minUppercase", passwordUppercase, true, policy.MinUppercase},
-		{"minNumbers", passwordNumbers, policy.IncludeNumbers == nil || *policy.IncludeNumbers, policy.MinNumbers},
-		{"minSymbols", symbols, policy.IncludeSymbols == nil || *policy.IncludeSymbols, policy.MinSymbols},
+		{"minLowercase", passwordLowercase, true, rules.MinLowercase},
+		{"minUppercase", passwordUppercase, true, rules.MinUppercase},
+		{"minNumbers", passwordNumbers, rules.IncludeNumbers == nil || *rules.IncludeNumbers, rules.MinNumbers},
+		{"minSymbols", symbols, rules.IncludeSymbols == nil || *rules.IncludeSymbols, rules.MinSymbols},
 	}
 
 	var classes []passwordClass
@@ -345,8 +345,8 @@ func passwordRules(policy *keycloakv1beta1.PasswordPolicySpec) (int, []passwordC
 	return length, classes, nil
 }
 
-func (r *KeycloakUserCredentialReconciler) generatePassword(policy *keycloakv1beta1.PasswordPolicySpec) (string, error) {
-	length, classes, err := passwordRules(policy)
+func (r *KeycloakUserCredentialReconciler) generatePassword(rules *keycloakv1beta1.PasswordGenerationSpec) (string, error) {
+	length, classes, err := passwordRules(rules)
 	if err != nil {
 		return "", err
 	}

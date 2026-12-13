@@ -39,15 +39,22 @@ type CredentialSecretSpec struct {
 	// +optional
 	EmailKey string `json:"emailKey,omitempty"`
 
-	// PasswordPolicy configures password generation
+	// PasswordGeneration configures how the operator generates the password
+	// when it creates the secret.
+	// +optional
+	PasswordGeneration *PasswordGenerationSpec `json:"passwordGeneration,omitempty"`
+
+	// PasswordPolicy configures password generation.
+	//
+	// Deprecated: use passwordGeneration. Ignored when passwordGeneration is set.
 	// +optional
 	PasswordPolicy *PasswordPolicySpec `json:"passwordPolicy,omitempty"`
 }
 
-// PasswordPolicySpec defines how the operator generates a password. These are
-// generation rules only: the operator does not read the realm's password
+// PasswordGenerationSpec defines how the operator generates a password. These
+// are generation rules only: the operator does not read the realm's password
 // policy, so they have to be set to produce passwords the realm accepts.
-type PasswordPolicySpec struct {
+type PasswordGenerationSpec struct {
 	// Length is the password length (default 24)
 	// +kubebuilder:default=24
 	// +optional
@@ -90,6 +97,42 @@ type PasswordPolicySpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	MinSymbols *int `json:"minSymbols,omitempty"`
+}
+
+// PasswordPolicySpec is the former name of the password generation settings.
+//
+// Deprecated: use PasswordGenerationSpec.
+type PasswordPolicySpec struct {
+	// Length is the password length (default 24)
+	// +kubebuilder:default=24
+	// +optional
+	Length int `json:"length,omitempty"`
+
+	// IncludeNumbers includes numbers in the password
+	// +kubebuilder:default=true
+	// +optional
+	IncludeNumbers *bool `json:"includeNumbers,omitempty"`
+
+	// IncludeSymbols includes symbols in the password
+	// +kubebuilder:default=true
+	// +optional
+	IncludeSymbols *bool `json:"includeSymbols,omitempty"`
+}
+
+// GenerationRules returns the password generation settings, falling back to
+// the deprecated passwordPolicy field when passwordGeneration is not set.
+func (s *CredentialSecretSpec) GenerationRules() *PasswordGenerationSpec {
+	if s.PasswordGeneration != nil {
+		return s.PasswordGeneration
+	}
+	if s.PasswordPolicy != nil {
+		return &PasswordGenerationSpec{
+			Length:         s.PasswordPolicy.Length,
+			IncludeNumbers: s.PasswordPolicy.IncludeNumbers,
+			IncludeSymbols: s.PasswordPolicy.IncludeSymbols,
+		}
+	}
+	return nil
 }
 
 // KeycloakUserCredentialStatus defines the observed state of KeycloakUserCredential

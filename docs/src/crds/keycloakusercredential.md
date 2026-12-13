@@ -8,7 +8,7 @@ This CRD provides a way to:
 - Store user passwords in Kubernetes Secrets
 - Automatically create secrets with generated passwords
 - Sync passwords to Keycloak users
-- Manage password policies
+- Control how passwords are generated
 
 ## Example
 
@@ -43,7 +43,7 @@ spec:
     create: true
     usernameKey: username
     passwordKey: password
-    passwordPolicy:
+    passwordGeneration:
       length: 24
       includeSymbols: true
       includeNumbers: true
@@ -59,24 +59,24 @@ spec:
 | `userSecret.usernameKey` | string | Key in secret for username | No (default: "username") |
 | `userSecret.passwordKey` | string | Key in secret for password | No (default: "password") |
 | `userSecret.emailKey` | string | Key in secret for email | No |
-| `userSecret.passwordPolicy.length` | int | Length of generated password | No (default: 24) |
-| `userSecret.passwordPolicy.includeNumbers` | boolean | Include numbers in password | No (default: true) |
-| `userSecret.passwordPolicy.includeSymbols` | boolean | Include symbols in password | No (default: true) |
-| `userSecret.passwordPolicy.symbols` | string | Characters used as symbols | No (default: `!#%*+-.:=?@_`) |
-| `userSecret.passwordPolicy.minLowercase` | int | Minimum number of lowercase letters | No (default: 1) |
-| `userSecret.passwordPolicy.minUppercase` | int | Minimum number of uppercase letters | No (default: 1) |
-| `userSecret.passwordPolicy.minNumbers` | int | Minimum number of numbers | No (default: 1 if `includeNumbers`) |
-| `userSecret.passwordPolicy.minSymbols` | int | Minimum number of symbols | No (default: 1 if `includeSymbols`) |
+| `userSecret.passwordGeneration.length` | int | Length of generated password | No (default: 24) |
+| `userSecret.passwordGeneration.includeNumbers` | boolean | Include numbers in password | No (default: true) |
+| `userSecret.passwordGeneration.includeSymbols` | boolean | Include symbols in password | No (default: true) |
+| `userSecret.passwordGeneration.symbols` | string | Characters used as symbols | No (default: `!#%*+-.:=?@_`) |
+| `userSecret.passwordGeneration.minLowercase` | int | Minimum number of lowercase letters | No (default: 1) |
+| `userSecret.passwordGeneration.minUppercase` | int | Minimum number of uppercase letters | No (default: 1) |
+| `userSecret.passwordGeneration.minNumbers` | int | Minimum number of numbers | No (default: 1 if `includeNumbers`) |
+| `userSecret.passwordGeneration.minSymbols` | int | Minimum number of symbols | No (default: 1 if `includeSymbols`) |
 
-`passwordPolicy` only controls how the operator generates a password. The operator does not read
+`passwordGeneration` only controls how the operator generates a password. The operator does not read
 the realm's password policy, so set these fields to produce passwords the realm accepts. If
 Keycloak rejects a generated password, the credential reports the error in its status; adjust the
-policy and delete the generated Secret to have a new password generated.
+rules and delete the generated Secret to have a new password generated.
 
 For a realm policy of `length(12) and digits(2) and specialChars(2)`:
 
 ```yaml
-passwordPolicy:
+passwordGeneration:
   length: 24
   minNumbers: 2
   minSymbols: 2
@@ -84,6 +84,9 @@ passwordPolicy:
 
 A minimum for a class that is not included, or minimums that add up to more than `length`, are
 rejected when the password is generated.
+
+`userSecret.passwordPolicy` is the deprecated former name of this block. It still accepts `length`,
+`includeNumbers` and `includeSymbols`, and is ignored when `passwordGeneration` is set.
 
 ## Status
 
@@ -107,7 +110,7 @@ rejected when the password is generated.
 
 When `create: true` is set:
 1. The operator creates a new Secret if it doesn't exist
-2. A password is generated according to the password policy
+2. A password is generated according to `passwordGeneration`
 3. The username is set to match the Keycloak user's username
 
 ### Password Sync
@@ -169,7 +172,7 @@ spec:
   userSecret:
     secretName: app-keycloak-credentials
     create: true
-    passwordPolicy:
+    passwordGeneration:
       length: 32
       includeSymbols: false
 ```

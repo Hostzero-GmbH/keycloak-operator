@@ -13,10 +13,10 @@ func intptr(i int) *int    { return &i }
 const passwordLetters = passwordLowercase + passwordUppercase
 const passwordSymbols = passwordDefaultSymbols
 
-func TestGeneratePasswordHonoursPolicy(t *testing.T) {
+func TestGeneratePasswordHonoursRules(t *testing.T) {
 	tests := []struct {
 		name          string
-		policy        *keycloakv1beta1.PasswordPolicySpec
+		policy        *keycloakv1beta1.PasswordGenerationSpec
 		wantLen       int
 		wantNoNumbers bool
 		wantNoSymbols bool
@@ -28,24 +28,24 @@ func TestGeneratePasswordHonoursPolicy(t *testing.T) {
 		},
 		{
 			name:    "length is honoured",
-			policy:  &keycloakv1beta1.PasswordPolicySpec{Length: 40},
+			policy:  &keycloakv1beta1.PasswordGenerationSpec{Length: 40},
 			wantLen: 40,
 		},
 		{
 			name:          "includeSymbols false excludes symbols",
-			policy:        &keycloakv1beta1.PasswordPolicySpec{Length: 32, IncludeSymbols: boolptr(false)},
+			policy:        &keycloakv1beta1.PasswordGenerationSpec{Length: 32, IncludeSymbols: boolptr(false)},
 			wantLen:       32,
 			wantNoSymbols: true,
 		},
 		{
 			name:          "includeNumbers false excludes numbers",
-			policy:        &keycloakv1beta1.PasswordPolicySpec{Length: 32, IncludeNumbers: boolptr(false)},
+			policy:        &keycloakv1beta1.PasswordGenerationSpec{Length: 32, IncludeNumbers: boolptr(false)},
 			wantLen:       32,
 			wantNoNumbers: true,
 		},
 		{
 			name: "both disabled leaves letters only",
-			policy: &keycloakv1beta1.PasswordPolicySpec{
+			policy: &keycloakv1beta1.PasswordGenerationSpec{
 				Length:         32,
 				IncludeNumbers: boolptr(false),
 				IncludeSymbols: boolptr(false),
@@ -60,7 +60,7 @@ func TestGeneratePasswordHonoursPolicy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Generated passwords are random, so a single sample can pass by
-			// luck. Repeat enough that an ignored policy field is caught.
+			// luck. Repeat enough that an ignored field is caught.
 			for i := 0; i < 200; i++ {
 				got, err := r.generatePassword(tt.policy)
 				if err != nil {
@@ -91,7 +91,7 @@ func TestGeneratePasswordUsesTheWholeAlphabet(t *testing.T) {
 	r := &KeycloakUserCredentialReconciler{}
 	seen := map[rune]bool{}
 	for i := 0; i < 500; i++ {
-		got, err := r.generatePassword(&keycloakv1beta1.PasswordPolicySpec{Length: 64})
+		got, err := r.generatePassword(&keycloakv1beta1.PasswordGenerationSpec{Length: 64})
 		if err != nil {
 			t.Fatalf("generatePassword returned error: %v", err)
 		}
@@ -119,7 +119,7 @@ func countAny(s, chars string) int {
 func TestGeneratePasswordMinimums(t *testing.T) {
 	tests := []struct {
 		name                                   string
-		policy                                 *keycloakv1beta1.PasswordPolicySpec
+		policy                                 *keycloakv1beta1.PasswordGenerationSpec
 		symbols                                string
 		wantLower, wantUpper, wantNum, wantSym int
 	}{
@@ -127,7 +127,7 @@ func TestGeneratePasswordMinimums(t *testing.T) {
 			// Drawing uniformly from the alphabet usually includes one of
 			// each class but not always, so an unset minimum defaults to 1.
 			name:      "unset minimums default to one per included class",
-			policy:    &keycloakv1beta1.PasswordPolicySpec{Length: 12},
+			policy:    &keycloakv1beta1.PasswordGenerationSpec{Length: 12},
 			symbols:   passwordDefaultSymbols,
 			wantLower: 1, wantUpper: 1, wantNum: 1, wantSym: 1,
 		},
@@ -139,7 +139,7 @@ func TestGeneratePasswordMinimums(t *testing.T) {
 		},
 		{
 			name: "explicit minimums",
-			policy: &keycloakv1beta1.PasswordPolicySpec{
+			policy: &keycloakv1beta1.PasswordGenerationSpec{
 				Length:       16,
 				MinLowercase: intptr(2),
 				MinUppercase: intptr(3),
@@ -151,7 +151,7 @@ func TestGeneratePasswordMinimums(t *testing.T) {
 		},
 		{
 			name: "minimums may fill the whole password",
-			policy: &keycloakv1beta1.PasswordPolicySpec{
+			policy: &keycloakv1beta1.PasswordGenerationSpec{
 				Length:       8,
 				MinLowercase: intptr(0),
 				MinUppercase: intptr(0),
@@ -163,7 +163,7 @@ func TestGeneratePasswordMinimums(t *testing.T) {
 		},
 		{
 			name: "custom symbol set",
-			policy: &keycloakv1beta1.PasswordPolicySpec{
+			policy: &keycloakv1beta1.PasswordGenerationSpec{
 				Length:     12,
 				Symbols:    "$&",
 				MinSymbols: intptr(3),
@@ -204,19 +204,19 @@ func TestGeneratePasswordMinimums(t *testing.T) {
 func TestGeneratePasswordRejectsContradictoryRules(t *testing.T) {
 	tests := []struct {
 		name   string
-		policy *keycloakv1beta1.PasswordPolicySpec
+		policy *keycloakv1beta1.PasswordGenerationSpec
 	}{
 		{
 			name:   "minNumbers without numbers",
-			policy: &keycloakv1beta1.PasswordPolicySpec{IncludeNumbers: boolptr(false), MinNumbers: intptr(1)},
+			policy: &keycloakv1beta1.PasswordGenerationSpec{IncludeNumbers: boolptr(false), MinNumbers: intptr(1)},
 		},
 		{
 			name:   "minSymbols without symbols",
-			policy: &keycloakv1beta1.PasswordPolicySpec{IncludeSymbols: boolptr(false), MinSymbols: intptr(2)},
+			policy: &keycloakv1beta1.PasswordGenerationSpec{IncludeSymbols: boolptr(false), MinSymbols: intptr(2)},
 		},
 		{
 			name:   "minimums exceed the length",
-			policy: &keycloakv1beta1.PasswordPolicySpec{Length: 8, MinNumbers: intptr(5), MinSymbols: intptr(4)},
+			policy: &keycloakv1beta1.PasswordGenerationSpec{Length: 8, MinNumbers: intptr(5), MinSymbols: intptr(4)},
 		},
 	}
 
@@ -235,12 +235,30 @@ func TestGeneratePasswordShortLengthDoesNotPanic(t *testing.T) {
 	// reachable from a valid CR and must not break the generator.
 	r := &KeycloakUserCredentialReconciler{}
 	for _, n := range []int{1, 2, 3} {
-		got, err := r.generatePassword(&keycloakv1beta1.PasswordPolicySpec{Length: n})
+		got, err := r.generatePassword(&keycloakv1beta1.PasswordGenerationSpec{Length: n})
 		if err != nil {
 			t.Fatalf("length %d returned error: %v", n, err)
 		}
 		if len(got) != n {
 			t.Fatalf("length %d produced %d characters (%q)", n, len(got), got)
 		}
+	}
+}
+
+func TestGenerationRulesFallsBackToDeprecatedPasswordPolicy(t *testing.T) {
+	spec := keycloakv1beta1.CredentialSecretSpec{}
+	if got := spec.GenerationRules(); got != nil {
+		t.Fatalf("expected nil rules when nothing is set, got %+v", got)
+	}
+
+	spec.PasswordPolicy = &keycloakv1beta1.PasswordPolicySpec{Length: 40, IncludeSymbols: boolptr(false)}
+	got := spec.GenerationRules()
+	if got == nil || got.Length != 40 || got.IncludeSymbols == nil || *got.IncludeSymbols || got.IncludeNumbers != nil {
+		t.Fatalf("deprecated passwordPolicy not carried over: %+v", got)
+	}
+
+	spec.PasswordGeneration = &keycloakv1beta1.PasswordGenerationSpec{Length: 16}
+	if got := spec.GenerationRules(); got.Length != 16 || got.IncludeSymbols != nil {
+		t.Fatalf("passwordGeneration should win over passwordPolicy: %+v", got)
 	}
 }
