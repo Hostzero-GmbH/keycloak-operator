@@ -5,9 +5,9 @@ type: application
 version: 0.15.0
 appVersion: 0.15.0
 kubeVersion: ">=1.25.0-0"
-home: https://github.com/Hostzero-GmbH/keycloak-operator
+home: https://github.com/Hostzero-GmbH/keycloak-config-operator
 sources:
-  - https://github.com/Hostzero-GmbH/keycloak-operator
+  - https://github.com/Hostzero-GmbH/keycloak-config-operator
 keywords:
   - keycloak
   - operator

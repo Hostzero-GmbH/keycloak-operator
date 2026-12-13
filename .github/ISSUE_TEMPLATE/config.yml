@@ -4,5 +4,5 @@ contact_links:
     url: https://keycloak-operator.hostzero.com
     about: Check the documentation before opening an issue
   - name: Discussions
-    url: https://github.com/Hostzero-GmbH/keycloak-operator/discussions
+    url: https://github.com/Hostzero-GmbH/keycloak-config-operator/discussions
     about: Ask questions and discuss features

@@ -12,7 +12,7 @@ By participating in this project, you agree to abide by our [Code of Conduct](CO
 
 Before creating a bug report:
 
-1. Check the [existing issues](https://github.com/Hostzero-GmbH/keycloak-operator/issues) to avoid duplicates
+1. Check the [existing issues](https://github.com/Hostzero-GmbH/keycloak-config-operator/issues) to avoid duplicates
 2. Collect relevant information:
    - Kubernetes version (`kubectl version`)
    - Keycloak version
@@ -56,8 +56,8 @@ Unit tests, lint and builds run automatically on every pull request. The e2e sui
 
 ```bash
 # Clone the repository
-git clone https://github.com/Hostzero-GmbH/keycloak-operator.git
-cd keycloak-operator
+git clone https://github.com/Hostzero-GmbH/keycloak-config-operator.git
+cd keycloak-config-operator
 
 # Create a Kind cluster with Keycloak and deploy the operator
 make kind-all
@@ -208,9 +208,9 @@ Releases are automated via GitHub Actions. To create a release:
 
 ## Getting Help
 
-- Open a [discussion](https://github.com/Hostzero-GmbH/keycloak-operator/discussions) for questions
+- Open a [discussion](https://github.com/Hostzero-GmbH/keycloak-config-operator/discussions) for questions
 - Check the [documentation](https://keycloak-operator.hostzero.com)
-- Review existing [issues](https://github.com/Hostzero-GmbH/keycloak-operator/issues)
+- Review existing [issues](https://github.com/Hostzero-GmbH/keycloak-config-operator/issues)
 
 ## License
 
