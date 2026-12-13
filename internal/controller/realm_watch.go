@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"reflect"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
@@ -86,7 +87,8 @@ func listMatching(ctx context.Context, c client.Client, list client.ObjectList, 
 
 // realmReadinessChanged filters realm events down to the ones that can change
 // the outcome of ResolveRealm for a dependent: readiness or resolved realm name
-// transitions and deletions. Creates are ignored because a realm is never
+// transitions, changes to a cluster realm's spec.allowedNamespaces, and
+// deletions. Creates are ignored because a realm is never
 // created Ready, and dependents reconcile themselves on their own creation.
 func realmReadinessChanged() predicate.Predicate {
 	return predicate.Funcs{
@@ -94,7 +96,8 @@ func realmReadinessChanged() predicate.Predicate {
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			oldReady, oldName := realmReadiness(e.ObjectOld)
 			newReady, newName := realmReadiness(e.ObjectNew)
-			return oldReady != newReady || oldName != newName
+			return oldReady != newReady || oldName != newName ||
+				!reflect.DeepEqual(realmAllowedNamespaces(e.ObjectOld), realmAllowedNamespaces(e.ObjectNew))
 		},
 		DeleteFunc:  func(event.DeleteEvent) bool { return true },
 		GenericFunc: func(event.GenericEvent) bool { return false },
@@ -109,4 +112,11 @@ func realmReadiness(obj client.Object) (bool, string) {
 		return r.Status.Ready, r.Status.RealmName
 	}
 	return false, ""
+}
+
+func realmAllowedNamespaces(obj client.Object) *[]string {
+	if r, ok := obj.(*keycloakv1beta1.ClusterKeycloakRealm); ok {
+		return r.Spec.AllowedNamespaces
+	}
+	return nil
 }

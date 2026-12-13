@@ -76,7 +76,7 @@ func (r *KeycloakInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		if errors.IsNotFound(err) {
 			// Object deleted, remove client from manager
 			r.ClientManager.RemoveClient(req.String())
-			SetKeycloakConnectionStatus(req.Name, req.Namespace, false)
+			KeycloakConnectionStatus.DeleteLabelValues(req.Name, req.Namespace)
 			return ctrl.Result{}, nil
 		}
 		log.Error(err, "unable to fetch KeycloakInstance")

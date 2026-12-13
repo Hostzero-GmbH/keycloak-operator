@@ -3,7 +3,8 @@
 `ClusterKeycloakInstance` is the cluster-scoped counterpart of
 [`KeycloakInstance`](keycloakinstance.md). Resources in any namespace can
 reference it, making it useful for a shared Keycloak server on a multi-tenant
-platform.
+platform. Use [`spec.allowedNamespaces`](#restricting-namespaces) to limit
+which namespaces may do so.
 
 ## Example
 
@@ -91,6 +92,60 @@ both is rejected by admission.
 | `tls.caCert.secretRef` / `tls.caCert.configMapRef` | object | PEM-encoded CA bundle source (exactly one) | No |
 | `tls.insecureSkipVerify` | bool | Disable TLS verification (overrides `caCert`) | No (default `false`) |
 | `token.*` | object | Token cache configuration | No |
+| `allowedNamespaces` | []string | Namespaces whose `KeycloakRealm` resources may reference this instance. Omitted: every namespace. Empty list: none. See [Restricting namespaces](#restricting-namespaces) | No |
+
+## Restricting namespaces
+
+By default, a `KeycloakRealm` in **any** namespace can reference a
+`ClusterKeycloakInstance` through `clusterInstanceRef`. The operator then
+manages that realm with the instance's admin credentials. A `KeycloakRealm`
+whose `spec.realmName` names a realm that already exists on the server takes
+over managing it, and deleting the resource deletes the realm. Whoever can
+create a `KeycloakRealm` in any namespace is therefore in practice an
+administrator of every realm on that Keycloak server, including the admin
+realm.
+
+Unless everyone who can create a `KeycloakRealm` in any namespace of the
+cluster is trusted with the whole server, list the namespaces that may use the
+instance:
+
+```yaml
+apiVersion: keycloak.hostzero.com/v1beta1
+kind: ClusterKeycloakInstance
+metadata:
+  name: central-keycloak
+spec:
+  baseUrl: https://keycloak.example.com
+  allowedNamespaces:
+    - keycloak-system
+  auth:
+    clientCredentials:
+      secretRef:
+        name: keycloak-operator-client
+        namespace: keycloak-system
+```
+
+When the field is omitted, every namespace is allowed (the default, for
+backward compatibility). An empty list (`allowedNamespaces: []`) allows none,
+which fits an instance that is only used by `ClusterKeycloakRealm` resources.
+
+A `KeycloakRealm` in a namespace that is not listed reports `Ready: false`
+with a message saying that its namespace is not allowed to reference the
+instance, and the operator does not create, change or delete the realm. The
+resources that reference such a `KeycloakRealm` are refused in the same way.
+
+The list applies to namespaced `KeycloakRealm` resources only. A
+[`ClusterKeycloakRealm`](clusterkeycloakrealm.md) is cluster-scoped, is created
+by a cluster administrator, and carries
+[its own `allowedNamespaces`](clusterkeycloakrealm.md#restricting-namespaces)
+for the resources that reference it. A common setup is an instance with
+`allowedNamespaces: []` and one `ClusterKeycloakRealm` per team, each listing
+that team's namespaces.
+
+As with the realm, the list is only as strong as the RBAC around it: grant
+`create`/`update` on the cluster-scoped kinds to cluster administrators only,
+and grant the namespaced kinds through a `RoleBinding` in each allowed
+namespace.
 
 ## Comparison with KeycloakInstance
 
@@ -98,7 +153,7 @@ both is rejected by admission.
 |--------|------------------|-------------------------|
 | Scope | Namespaced | Cluster |
 | Secret namespace | Always the resource namespace (no field) | Required |
-| Accessible from | Same namespace only | Any namespace |
+| Accessible from | Same namespace only | Any namespace, or those in `allowedNamespaces` |
 | Short name | `kci` | `ckci` |
 
 ## Migrating from the pre-`auth` shape

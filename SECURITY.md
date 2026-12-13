@@ -66,11 +66,38 @@ should not be able to read Secrets in that namespace.
 If you need a stronger guarantee, add an admission policy (ValidatingAdmissionPolicy,
 Kyverno, Gatekeeper) that restricts `spec.baseUrl` to your Keycloak hostnames.
 
+### Access to Keycloak
+
+The operator acts on Keycloak with its own admin credentials and does not
+check what the author of a resource is allowed to do in Keycloak. The right to
+create or update a resource that can reach a realm is therefore equivalent to
+administering that realm. For example, a `KeycloakUser` and a
+`KeycloakRoleMapping` are enough to create a user that holds `realm-admin`.
+
+| Permission | Equivalent to |
+|------------|---------------|
+| `create`/`update` realm-scoped CRs (`KeycloakUser`, `KeycloakRoleMapping`, `KeycloakClient`, ...) in namespace X | Admin of every `KeycloakRealm` in namespace X and of every `ClusterKeycloakRealm` that namespace X may reference |
+| `create`/`update` `KeycloakRealm` in namespace X | Admin of the whole Keycloak server behind every `KeycloakInstance` in namespace X and every `ClusterKeycloakInstance` that namespace X may reference |
+
+By default every namespace may reference a `ClusterKeycloakRealm` or a
+`ClusterKeycloakInstance`, so on a cluster that uses them the rows above apply
+to every namespace. Unless all users who can create these resources anywhere
+in the cluster are trusted with the realm or the server, set
+`spec.allowedNamespaces` on the cluster-scoped resources to the namespaces
+that should have this access, and grant the namespaced kinds through
+`RoleBinding`s in those namespaces only. See
+[ClusterKeycloakRealm](docs/src/crds/clusterkeycloakrealm.md#restricting-namespaces)
+and
+[ClusterKeycloakInstance](docs/src/crds/clusterkeycloakinstance.md#restricting-namespaces).
+
 ## Security Best Practices
 
 When deploying the operator:
 
 1. **Use RBAC**: Deploy with minimal required permissions, see above
+2. **Restrict namespaces**: Set `spec.allowedNamespaces` on every
+   `ClusterKeycloakRealm` and `ClusterKeycloakInstance` unless all users of the
+   cluster are trusted with them
 2. **Network Policies**: Restrict operator egress to the Keycloak server. The
    Helm chart ships a `NetworkPolicy` template for this
 3. **Secrets Management**: Use Kubernetes secrets or external secret managers

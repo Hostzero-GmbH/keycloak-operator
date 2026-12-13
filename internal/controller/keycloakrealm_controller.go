@@ -221,6 +221,10 @@ func (r *KeycloakRealmReconciler) getKeycloakClient(ctx context.Context, realm *
 			return nil, instanceRef, fmt.Errorf("failed to get ClusterKeycloakInstance %s: %w", realm.Spec.ClusterInstanceRef.Name, err)
 		}
 
+		if err := checkClusterInstanceAccess(instance, realm.Namespace); err != nil {
+			return nil, instanceRef, err
+		}
+
 		if !instance.Status.Ready {
 			return nil, instanceRef, fmt.Errorf("ClusterKeycloakInstance %s is not ready", realm.Spec.ClusterInstanceRef.Name)
 		}

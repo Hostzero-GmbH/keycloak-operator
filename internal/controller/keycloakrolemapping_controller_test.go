@@ -2,8 +2,12 @@ package controller
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/go-logr/logr/testr"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -12,7 +16,49 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	keycloakv1beta1 "github.com/Hostzero-GmbH/keycloak-operator/api/v1beta1"
+	"github.com/Hostzero-GmbH/keycloak-operator/internal/keycloak"
 )
+
+func TestFindExistingGroupID(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/realms/master/protocol/openid-connect/token" {
+			_, _ = w.Write([]byte(`{"access_token":"test","expires_in":300,"token_type":"Bearer"}`))
+			return
+		}
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		switch req.URL.Path {
+		case "/admin/realms/test/group-by-path/parent/child":
+			_, _ = w.Write([]byte(`{"id":"child-id","name":"child","path":"/parent/child"}`))
+		case "/admin/realms/test/group-by-path/broken":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"Group path does not exist"}`))
+		}
+	}))
+	defer srv.Close()
+	kc := keycloak.NewClient(keycloak.Config{BaseURL: srv.URL, ClientID: "admin-cli", ClientSecret: "secret"}, testr.New(t))
+
+	id, err := findExistingGroupID(context.Background(), kc, "test", "/parent/child")
+	if err != nil || id != "child-id" {
+		t.Fatalf("got ID %q, error %v; want child-id", id, err)
+	}
+	if requests != 1 {
+		t.Fatalf("got %d group lookups; want 1", requests)
+	}
+
+	_, err = findExistingGroupID(context.Background(), kc, "test", "/missing")
+	if err == nil || !strings.Contains(err.Error(), `group "/missing" not found in realm "test"`) {
+		t.Fatalf("got error %v; want a not-found error", err)
+	}
+
+	_, err = findExistingGroupID(context.Background(), kc, "test", "/broken")
+	if err == nil || !strings.Contains(err.Error(), "failed to look up group") {
+		t.Fatalf("got error %v; want a lookup failure", err)
+	}
+}
 
 func newScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()

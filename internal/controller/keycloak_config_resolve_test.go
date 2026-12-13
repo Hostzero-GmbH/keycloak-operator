@@ -79,6 +79,60 @@ func resolveRealmFixtures() []client.Object {
 			},
 			Status: keycloakv1beta1.ClusterKeycloakRealmStatus{Ready: true, RealmName: "demo4"},
 		},
+		&keycloakv1beta1.ClusterKeycloakRealm{
+			ObjectMeta: metav1.ObjectMeta{Name: "crealm-restricted"},
+			Spec: keycloakv1beta1.ClusterKeycloakRealmSpec{
+				ClusterInstanceRef: &keycloakv1beta1.ClusterResourceRef{Name: "central"},
+				AllowedNamespaces:  &[]string{"team-a"},
+			},
+			Status: keycloakv1beta1.ClusterKeycloakRealmStatus{Ready: true, RealmName: "demo5"},
+		},
+		&keycloakv1beta1.ClusterKeycloakRealm{
+			ObjectMeta: metav1.ObjectMeta{Name: "crealm-closed"},
+			Spec: keycloakv1beta1.ClusterKeycloakRealmSpec{
+				ClusterInstanceRef: &keycloakv1beta1.ClusterResourceRef{Name: "central"},
+				AllowedNamespaces:  &[]string{},
+			},
+			Status: keycloakv1beta1.ClusterKeycloakRealmStatus{Ready: true, RealmName: "demo6"},
+		},
+		// A cluster instance that only team-a may bind namespaced realms to,
+		// with one realm in an allowed and one in a disallowed namespace. The
+		// cluster realm on it is not restricted by the instance's list.
+		&keycloakv1beta1.ClusterKeycloakInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: "restricted"},
+			Spec: keycloakv1beta1.ClusterKeycloakInstanceSpec{
+				BaseUrl: "http://restricted-kc",
+				Auth: keycloakv1beta1.ClusterAuthSpec{
+					PasswordGrant: &keycloakv1beta1.ClusterPasswordGrantSpec{
+						SecretRef: keycloakv1beta1.ClusterPasswordGrantSecretRefSpec{Name: "admin", Namespace: "kc"},
+					},
+				},
+				AllowedNamespaces: &[]string{"team-a"},
+			},
+			Status: keycloakv1beta1.ClusterKeycloakInstanceStatus{Ready: true, Version: "26.6.0"},
+		},
+		&keycloakv1beta1.KeycloakRealm{
+			ObjectMeta: metav1.ObjectMeta{Name: "realm-restricted-instance", Namespace: "team-a"},
+			Spec: keycloakv1beta1.KeycloakRealmSpec{
+				ClusterInstanceRef: &keycloakv1beta1.ClusterResourceRef{Name: "restricted"},
+			},
+			Status: keycloakv1beta1.KeycloakRealmStatus{Ready: true, RealmName: "demo7"},
+		},
+		// Still Ready from before the allow-list was tightened.
+		&keycloakv1beta1.KeycloakRealm{
+			ObjectMeta: metav1.ObjectMeta{Name: "realm-restricted-instance", Namespace: "team-b"},
+			Spec: keycloakv1beta1.KeycloakRealmSpec{
+				ClusterInstanceRef: &keycloakv1beta1.ClusterResourceRef{Name: "restricted"},
+			},
+			Status: keycloakv1beta1.KeycloakRealmStatus{Ready: true, RealmName: "demo8"},
+		},
+		&keycloakv1beta1.ClusterKeycloakRealm{
+			ObjectMeta: metav1.ObjectMeta{Name: "crealm-restricted-instance"},
+			Spec: keycloakv1beta1.ClusterKeycloakRealmSpec{
+				ClusterInstanceRef: &keycloakv1beta1.ClusterResourceRef{Name: "restricted"},
+			},
+			Status: keycloakv1beta1.ClusterKeycloakRealmStatus{Ready: true, RealmName: "demo9"},
+		},
 	}
 }
 
@@ -119,6 +173,48 @@ func TestResolveRealm(t *testing.T) {
 			name:             "clusterRealmRef with clusterInstanceRef",
 			clusterRealmRef:  &keycloakv1beta1.ClusterResourceRef{Name: "crealm-cluster-instance"},
 			wantRealmName:    "demo4",
+			wantVersion:      "26.6.0",
+			wantClusterRealm: true,
+		},
+		{
+			name:             "clusterRealmRef from an allowed namespace",
+			namespace:        "team-a",
+			clusterRealmRef:  &keycloakv1beta1.ClusterResourceRef{Name: "crealm-restricted"},
+			wantRealmName:    "demo5",
+			wantVersion:      "26.6.0",
+			wantClusterRealm: true,
+		},
+		{
+			name:            "clusterRealmRef from a namespace that is not allowed",
+			namespace:       "team-b",
+			clusterRealmRef: &keycloakv1beta1.ClusterResourceRef{Name: "crealm-restricted"},
+			wantErr:         "namespace team-b is not allowed to reference ClusterKeycloakRealm crealm-restricted",
+		},
+		{
+			name:            "clusterRealmRef with an empty allow-list",
+			namespace:       "team-a",
+			clusterRealmRef: &keycloakv1beta1.ClusterResourceRef{Name: "crealm-closed"},
+			wantErr:         "namespace team-a is not allowed to reference ClusterKeycloakRealm crealm-closed",
+		},
+		{
+			name:          "realmRef on a restricted cluster instance from an allowed namespace",
+			namespace:     "team-a",
+			realmRef:      &keycloakv1beta1.ResourceRef{Name: "realm-restricted-instance"},
+			wantRealmName: "demo7",
+			wantVersion:   "26.6.0",
+		},
+		{
+			name:      "realmRef on a restricted cluster instance from a namespace that is not allowed",
+			namespace: "team-b",
+			realmRef:  &keycloakv1beta1.ResourceRef{Name: "realm-restricted-instance"},
+			wantErr:   "namespace team-b is not allowed to reference ClusterKeycloakInstance restricted",
+		},
+		{
+			// The instance's list restricts namespaced realms only.
+			name:             "clusterRealmRef on a restricted cluster instance",
+			namespace:        "team-b",
+			clusterRealmRef:  &keycloakv1beta1.ClusterResourceRef{Name: "crealm-restricted-instance"},
+			wantRealmName:    "demo9",
 			wantVersion:      "26.6.0",
 			wantClusterRealm: true,
 		},
@@ -180,5 +276,30 @@ func TestResolveRealm(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The KeycloakRealm controller resolves its instance itself, so it has to
+// apply the cluster instance's allow-list too.
+func TestKeycloakRealmGetKeycloakClient_AllowedNamespaces(t *testing.T) {
+	c := newAuthTestClient(t, resolveRealmFixtures()...)
+	r := &KeycloakRealmReconciler{Client: c, ClientManager: keycloak.NewClientManager(logr.Discard())}
+
+	for namespace, wantErr := range map[string]string{
+		"team-a": "",
+		"team-b": "namespace team-b is not allowed to reference ClusterKeycloakInstance restricted",
+	} {
+		realm := &keycloakv1beta1.KeycloakRealm{}
+		key := client.ObjectKey{Name: "realm-restricted-instance", Namespace: namespace}
+		if err := c.Get(context.Background(), key, realm); err != nil {
+			t.Fatalf("get realm: %v", err)
+		}
+		kc, _, err := r.getKeycloakClient(context.Background(), realm)
+		switch {
+		case wantErr == "" && (err != nil || kc == nil):
+			t.Errorf("%s: got client %v, error %v; want a client", namespace, kc, err)
+		case wantErr != "" && (err == nil || !strings.Contains(err.Error(), wantErr)):
+			t.Errorf("%s: got error %v, want it to contain %q", namespace, err, wantErr)
+		}
 	}
 }
