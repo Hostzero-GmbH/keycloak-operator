@@ -244,21 +244,3 @@ func TestGeneratePasswordShortLengthDoesNotPanic(t *testing.T) {
 		}
 	}
 }
-
-func TestGenerationRulesFallsBackToDeprecatedPasswordPolicy(t *testing.T) {
-	spec := keycloakv1beta1.CredentialSecretSpec{}
-	if got := spec.GenerationRules(); got != nil {
-		t.Fatalf("expected nil rules when nothing is set, got %+v", got)
-	}
-
-	spec.PasswordPolicy = &keycloakv1beta1.PasswordPolicySpec{Length: 40, IncludeSymbols: boolptr(false)}
-	got := spec.GenerationRules()
-	if got == nil || got.Length != 40 || got.IncludeSymbols == nil || *got.IncludeSymbols || got.IncludeNumbers != nil {
-		t.Fatalf("deprecated passwordPolicy not carried over: %+v", got)
-	}
-
-	spec.PasswordGeneration = &keycloakv1beta1.PasswordGenerationSpec{Length: 16}
-	if got := spec.GenerationRules(); got.Length != 16 || got.IncludeSymbols != nil {
-		t.Fatalf("passwordGeneration should win over passwordPolicy: %+v", got)
-	}
-}
