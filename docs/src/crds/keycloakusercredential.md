@@ -62,10 +62,28 @@ spec:
 | `userSecret.passwordPolicy.length` | int | Length of generated password | No (default: 24) |
 | `userSecret.passwordPolicy.includeNumbers` | boolean | Include numbers in password | No (default: true) |
 | `userSecret.passwordPolicy.includeSymbols` | boolean | Include symbols in password | No (default: true) |
+| `userSecret.passwordPolicy.symbols` | string | Characters used as symbols | No (default: `!#%*+-.:=?@_`) |
+| `userSecret.passwordPolicy.minLowercase` | int | Minimum number of lowercase letters | No (default: 1) |
+| `userSecret.passwordPolicy.minUppercase` | int | Minimum number of uppercase letters | No (default: 1) |
+| `userSecret.passwordPolicy.minNumbers` | int | Minimum number of numbers | No (default: 1 if `includeNumbers`) |
+| `userSecret.passwordPolicy.minSymbols` | int | Minimum number of symbols | No (default: 1 if `includeSymbols`) |
 
-Generated passwords are drawn from `a-z` and `A-Z`, plus `0-9` when `includeNumbers` is set and
-`` !#%*+-.:=?@_ `` when `includeSymbols` is set. Each enabled class is guaranteed to appear at
-least once, so a realm policy requiring a digit or a special character is satisfied.
+`passwordPolicy` only controls how the operator generates a password. The operator does not read
+the realm's password policy, so set these fields to produce passwords the realm accepts. If
+Keycloak rejects a generated password, the credential reports the error in its status; adjust the
+policy and delete the generated Secret to have a new password generated.
+
+For a realm policy of `length(12) and digits(2) and specialChars(2)`:
+
+```yaml
+passwordPolicy:
+  length: 24
+  minNumbers: 2
+  minSymbols: 2
+```
+
+A minimum for a class that is not included, or minimums that add up to more than `length`, are
+rejected when the password is generated.
 
 ## Status
 

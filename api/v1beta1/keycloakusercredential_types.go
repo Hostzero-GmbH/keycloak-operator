@@ -44,7 +44,9 @@ type CredentialSecretSpec struct {
 	PasswordPolicy *PasswordPolicySpec `json:"passwordPolicy,omitempty"`
 }
 
-// PasswordPolicySpec defines password generation policy
+// PasswordPolicySpec defines how the operator generates a password. These are
+// generation rules only: the operator does not read the realm's password
+// policy, so they have to be set to produce passwords the realm accepts.
 type PasswordPolicySpec struct {
 	// Length is the password length (default 24)
 	// +kubebuilder:default=24
@@ -60,6 +62,34 @@ type PasswordPolicySpec struct {
 	// +kubebuilder:default=true
 	// +optional
 	IncludeSymbols *bool `json:"includeSymbols,omitempty"`
+
+	// Symbols is the set of characters used when includeSymbols is true.
+	// Defaults to "!#%*+-.:=?@_".
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Symbols string `json:"symbols,omitempty"`
+
+	// MinLowercase is the minimum number of lowercase letters (default 1)
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinLowercase *int `json:"minLowercase,omitempty"`
+
+	// MinUppercase is the minimum number of uppercase letters (default 1)
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinUppercase *int `json:"minUppercase,omitempty"`
+
+	// MinNumbers is the minimum number of numbers. Defaults to 1 when
+	// includeNumbers is true; must be unset or 0 otherwise.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinNumbers *int `json:"minNumbers,omitempty"`
+
+	// MinSymbols is the minimum number of symbols. Defaults to 1 when
+	// includeSymbols is true; must be unset or 0 otherwise.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinSymbols *int `json:"minSymbols,omitempty"`
 }
 
 // KeycloakUserCredentialStatus defines the observed state of KeycloakUserCredential

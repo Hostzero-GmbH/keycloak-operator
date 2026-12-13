@@ -8,6 +8,10 @@ import (
 )
 
 func boolptr(b bool) *bool { return &b }
+func intptr(i int) *int    { return &i }
+
+const passwordLetters = passwordLowercase + passwordUppercase
+const passwordSymbols = passwordDefaultSymbols
 
 func TestGeneratePasswordHonoursPolicy(t *testing.T) {
 	tests := []struct {
@@ -102,26 +106,127 @@ func TestGeneratePasswordUsesTheWholeAlphabet(t *testing.T) {
 	}
 }
 
-func TestGeneratePasswordAlwaysSatisfiesEnabledClasses(t *testing.T) {
-	// Keycloak rejects the password outright when the realm policy requires a
-	// digit or a special character, and the credential then never becomes
-	// ready. Drawing uniformly from the alphabet usually includes one of each
-	// but not always, so the generator has to guarantee it.
+func countAny(s, chars string) int {
+	n := 0
+	for _, c := range s {
+		if strings.ContainsRune(chars, c) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestGeneratePasswordMinimums(t *testing.T) {
+	tests := []struct {
+		name                                   string
+		policy                                 *keycloakv1beta1.PasswordPolicySpec
+		symbols                                string
+		wantLower, wantUpper, wantNum, wantSym int
+	}{
+		{
+			// Drawing uniformly from the alphabet usually includes one of
+			// each class but not always, so an unset minimum defaults to 1.
+			name:      "unset minimums default to one per included class",
+			policy:    &keycloakv1beta1.PasswordPolicySpec{Length: 12},
+			symbols:   passwordDefaultSymbols,
+			wantLower: 1, wantUpper: 1, wantNum: 1, wantSym: 1,
+		},
+		{
+			name:      "nil policy",
+			policy:    nil,
+			symbols:   passwordDefaultSymbols,
+			wantLower: 1, wantUpper: 1, wantNum: 1, wantSym: 1,
+		},
+		{
+			name: "explicit minimums",
+			policy: &keycloakv1beta1.PasswordPolicySpec{
+				Length:       16,
+				MinLowercase: intptr(2),
+				MinUppercase: intptr(3),
+				MinNumbers:   intptr(4),
+				MinSymbols:   intptr(5),
+			},
+			symbols:   passwordDefaultSymbols,
+			wantLower: 2, wantUpper: 3, wantNum: 4, wantSym: 5,
+		},
+		{
+			name: "minimums may fill the whole password",
+			policy: &keycloakv1beta1.PasswordPolicySpec{
+				Length:       8,
+				MinLowercase: intptr(0),
+				MinUppercase: intptr(0),
+				MinNumbers:   intptr(8),
+				MinSymbols:   intptr(0),
+			},
+			symbols: passwordDefaultSymbols,
+			wantNum: 8,
+		},
+		{
+			name: "custom symbol set",
+			policy: &keycloakv1beta1.PasswordPolicySpec{
+				Length:     12,
+				Symbols:    "$&",
+				MinSymbols: intptr(3),
+			},
+			symbols:   "$&",
+			wantLower: 1, wantUpper: 1, wantNum: 1, wantSym: 3,
+		},
+	}
+
 	r := &KeycloakUserCredentialReconciler{}
-	for i := 0; i < 2000; i++ {
-		got, err := r.generatePassword(&keycloakv1beta1.PasswordPolicySpec{Length: 12})
-		if err != nil {
-			t.Fatalf("generatePassword returned error: %v", err)
-		}
-		if !strings.ContainsAny(got, passwordNumbers) {
-			t.Fatalf("password has no digit with includeNumbers defaulted on: %q", got)
-		}
-		if !strings.ContainsAny(got, passwordSymbols) {
-			t.Fatalf("password has no symbol with includeSymbols defaulted on: %q", got)
-		}
-		if !strings.ContainsAny(got, passwordLetters) {
-			t.Fatalf("password has no letter: %q", got)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for i := 0; i < 500; i++ {
+				got, err := r.generatePassword(tt.policy)
+				if err != nil {
+					t.Fatalf("generatePassword returned error: %v", err)
+				}
+				if n := countAny(got, passwordLowercase); n < tt.wantLower {
+					t.Fatalf("%d lowercase letters, want at least %d: %q", n, tt.wantLower, got)
+				}
+				if n := countAny(got, passwordUppercase); n < tt.wantUpper {
+					t.Fatalf("%d uppercase letters, want at least %d: %q", n, tt.wantUpper, got)
+				}
+				if n := countAny(got, passwordNumbers); n < tt.wantNum {
+					t.Fatalf("%d numbers, want at least %d: %q", n, tt.wantNum, got)
+				}
+				if n := countAny(got, tt.symbols); n < tt.wantSym {
+					t.Fatalf("%d symbols, want at least %d: %q", n, tt.wantSym, got)
+				}
+				if rest := strings.Trim(got, passwordLetters+passwordNumbers+tt.symbols); rest != "" {
+					t.Fatalf("password contains characters outside the alphabet: %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestGeneratePasswordRejectsContradictoryRules(t *testing.T) {
+	tests := []struct {
+		name   string
+		policy *keycloakv1beta1.PasswordPolicySpec
+	}{
+		{
+			name:   "minNumbers without numbers",
+			policy: &keycloakv1beta1.PasswordPolicySpec{IncludeNumbers: boolptr(false), MinNumbers: intptr(1)},
+		},
+		{
+			name:   "minSymbols without symbols",
+			policy: &keycloakv1beta1.PasswordPolicySpec{IncludeSymbols: boolptr(false), MinSymbols: intptr(2)},
+		},
+		{
+			name:   "minimums exceed the length",
+			policy: &keycloakv1beta1.PasswordPolicySpec{Length: 8, MinNumbers: intptr(5), MinSymbols: intptr(4)},
+		},
+	}
+
+	r := &KeycloakUserCredentialReconciler{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, err := r.generatePassword(tt.policy); err == nil {
+				t.Fatalf("expected an error, got password %q", got)
+			}
+		})
 	}
 }
 

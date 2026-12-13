@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -263,49 +262,101 @@ func (r *KeycloakUserCredentialReconciler) ensureSecret(ctx context.Context, cre
 	return secret, true, nil
 }
 
-// Character classes used to build the password alphabet. The symbol set is
-// restricted to punctuation that survives shell quoting and connection strings
-// unescaped, since these passwords are consumed by applications reading the
-// generated Secret.
+// Character classes used to build the password alphabet. The default symbol
+// set is restricted to punctuation that survives shell quoting and connection
+// strings unescaped, since these passwords are consumed by applications
+// reading the generated Secret.
 const (
-	passwordLetters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	passwordNumbers = "0123456789"
-	passwordSymbols = "!#%*+-.:=?@_"
+	passwordLowercase      = "abcdefghijklmnopqrstuvwxyz"
+	passwordUppercase      = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	passwordNumbers        = "0123456789"
+	passwordDefaultSymbols = "!#%*+-.:=?@_"
 )
 
-func (r *KeycloakUserCredentialReconciler) generatePassword(policy *keycloakv1beta1.PasswordPolicySpec) (string, error) {
+// passwordClass is one character class of a generated password together with
+// the number of characters that must come from it.
+type passwordClass struct {
+	chars []rune
+	min   int
+}
+
+// passwordRules resolves the generation rules of a policy: the password length
+// and the enabled character classes with their minimum counts. The rules are
+// applied as given. Whether the result satisfies the realm's password policy
+// is up to whoever writes the spec.
+func passwordRules(policy *keycloakv1beta1.PasswordPolicySpec) (int, []passwordClass, error) {
+	if policy == nil {
+		policy = &keycloakv1beta1.PasswordPolicySpec{}
+	}
+
 	length := 24
-	includeNumbers, includeSymbols := true, true
-	if policy != nil {
-		if policy.Length > 0 {
-			length = policy.Length
-		}
-		if policy.IncludeNumbers != nil {
-			includeNumbers = *policy.IncludeNumbers
-		}
-		if policy.IncludeSymbols != nil {
-			includeSymbols = *policy.IncludeSymbols
-		}
+	if policy.Length > 0 {
+		length = policy.Length
+	}
+	symbols := passwordDefaultSymbols
+	if policy.Symbols != "" {
+		symbols = policy.Symbols
 	}
 
-	classes := []string{passwordLetters}
-	if includeNumbers {
-		classes = append(classes, passwordNumbers)
+	candidates := []struct {
+		name    string
+		chars   string
+		enabled bool
+		min     *int
+	}{
+		{"minLowercase", passwordLowercase, true, policy.MinLowercase},
+		{"minUppercase", passwordUppercase, true, policy.MinUppercase},
+		{"minNumbers", passwordNumbers, policy.IncludeNumbers == nil || *policy.IncludeNumbers, policy.MinNumbers},
+		{"minSymbols", symbols, policy.IncludeSymbols == nil || *policy.IncludeSymbols, policy.MinSymbols},
 	}
-	if includeSymbols {
-		classes = append(classes, passwordSymbols)
+
+	var classes []passwordClass
+	var unset []int
+	required := 0
+	for _, c := range candidates {
+		if !c.enabled {
+			if c.min != nil && *c.min > 0 {
+				return 0, nil, fmt.Errorf("%s is %d but the character class is not included", c.name, *c.min)
+			}
+			continue
+		}
+		class := passwordClass{chars: []rune(c.chars)}
+		if c.min == nil {
+			unset = append(unset, len(classes))
+		} else if *c.min > 0 {
+			class.min = *c.min
+			required += class.min
+		}
+		classes = append(classes, class)
 	}
-	alphabet := strings.Join(classes, "")
+	if required > length {
+		return 0, nil, fmt.Errorf("minimum character counts add up to %d, more than the password length %d", required, length)
+	}
 
-	password := make([]byte, 0, length)
+	// A minimum that was not set defaults to 1, as far as the length allows.
+	for _, i := range unset {
+		if required == length {
+			break
+		}
+		classes[i].min = 1
+		required++
+	}
 
-	// Take one character from each enabled class first. Drawing purely at
-	// random would usually include one, but not always, and Keycloak rejects
-	// the password outright when the realm policy requires a digit or a
-	// special character, leaving the credential permanently not ready.
-	if length >= len(classes) {
-		for _, class := range classes {
-			c, err := randomChar(class)
+	return length, classes, nil
+}
+
+func (r *KeycloakUserCredentialReconciler) generatePassword(policy *keycloakv1beta1.PasswordPolicySpec) (string, error) {
+	length, classes, err := passwordRules(policy)
+	if err != nil {
+		return "", err
+	}
+
+	var alphabet []rune
+	password := make([]rune, 0, length)
+	for _, class := range classes {
+		alphabet = append(alphabet, class.chars...)
+		for i := 0; i < class.min; i++ {
+			c, err := randomChar(class.chars)
 			if err != nil {
 				return "", err
 			}
@@ -321,7 +372,7 @@ func (r *KeycloakUserCredentialReconciler) generatePassword(policy *keycloakv1be
 		password = append(password, c)
 	}
 
-	// The guaranteed characters are at fixed positions until shuffled.
+	// The minimum characters are at fixed positions until shuffled.
 	if err := shuffle(password); err != nil {
 		return "", err
 	}
@@ -332,7 +383,7 @@ func (r *KeycloakUserCredentialReconciler) generatePassword(policy *keycloakv1be
 // randomChar returns one uniformly chosen character of s. rand.Int is used
 // rather than reducing a random byte modulo len(s), which would bias the
 // result toward the start of the alphabet.
-func randomChar(s string) (byte, error) {
+func randomChar(s []rune) (rune, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(s))))
 	if err != nil {
 		return 0, err
@@ -341,7 +392,7 @@ func randomChar(s string) (byte, error) {
 }
 
 // shuffle performs a Fisher-Yates shuffle using crypto/rand.
-func shuffle(b []byte) error {
+func shuffle(b []rune) error {
 	for i := len(b) - 1; i > 0; i-- {
 		n, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
 		if err != nil {
