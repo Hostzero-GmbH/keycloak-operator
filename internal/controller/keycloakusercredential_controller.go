@@ -99,6 +99,9 @@ func (r *KeycloakUserCredentialReconciler) Reconcile(ctx context.Context, req ct
 	if cred.Spec.UserSecret.UsesDeprecatedSecretName() {
 		warnDeprecatedField(ctx, cred, "spec.userSecret.secretName", "spec.userSecret.name")
 	}
+	if cred.Spec.UserSecret.UsesDeprecatedPasswordPolicy() {
+		warnDeprecatedField(ctx, cred, "spec.userSecret.passwordPolicy", "spec.userSecret.passwordGeneration")
+	}
 
 	// Get the referenced user
 	user, err := r.getReferencedUser(ctx, cred)
