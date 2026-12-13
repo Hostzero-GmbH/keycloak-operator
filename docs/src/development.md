@@ -1,6 +1,6 @@
 # Development
 
-This section covers how to set up a development environment and contribute to the Keycloak Operator.
+This section covers how to set up a development environment and contribute to the Keycloak Config Operator.
 
 ## Prerequisites
 

@@ -1,6 +1,6 @@
 # Architecture
 
-The Keycloak Operator follows the Kubernetes operator pattern to manage Keycloak resources declaratively.
+The Keycloak Config Operator follows the Kubernetes operator pattern to manage Keycloak resources declaratively.
 
 ## Overview
 
@@ -18,7 +18,7 @@ The Keycloak Operator follows the Kubernetes operator pattern to manage Keycloak
 │           │              │              │                        │
 │           ▼              ▼              ▼                        │
 │  ┌──────────────────────────────────────────────────────────────┐│
-│  │                   Keycloak Operator                           ││
+│  │                Keycloak Config Operator                       ││
 │  │  ┌────────────────────────────────────────────────────────┐  ││
 │  │  │                  Controller Manager                     │  ││
 │  │  │  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐   │  ││

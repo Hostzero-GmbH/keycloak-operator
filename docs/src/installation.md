@@ -1,10 +1,10 @@
 # Installation
 
-There are several ways to install the Keycloak Operator:
+There are several ways to install the Keycloak Config Operator:
 
 ## Helm Chart (Recommended)
 
-The preferred way to install the Keycloak Operator is using the provided Helm chart from our OCI registry.
+The preferred way to install the Keycloak Config Operator is using the provided Helm chart from our OCI registry.
 
 ```shell
 helm install keycloak-operator oci://ghcr.io/hostzero-gmbh/charts/keycloak-operator \

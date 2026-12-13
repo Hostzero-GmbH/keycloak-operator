@@ -1,6 +1,6 @@
-# Contributing to Keycloak Operator
+# Contributing to Keycloak Config Operator
 
-Thank you for your interest in contributing to the Keycloak Operator! This document provides guidelines and information for contributors.
+Thank you for your interest in contributing to the Keycloak Config Operator! This document provides guidelines and information for contributors.
 
 ## Code of Conduct
 

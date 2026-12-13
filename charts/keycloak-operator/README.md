@@ -1,6 +1,6 @@
-# Keycloak Operator Helm Chart
+# Keycloak Config Operator Helm Chart
 
-A Helm chart for deploying the Keycloak Operator to Kubernetes.
+A Helm chart for deploying the Keycloak Config Operator to Kubernetes.
 
 ## Prerequisites
 

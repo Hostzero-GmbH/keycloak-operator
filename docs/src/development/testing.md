@@ -1,6 +1,6 @@
 # Testing
 
-The Keycloak Operator has two levels of testing:
+The Keycloak Config Operator has two levels of testing:
 
 1. **Unit Tests**: Fast, isolated tests using `envtest`
 2. **End-to-End Tests**: Full cluster tests against Kind with Keycloak

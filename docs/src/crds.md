@@ -1,6 +1,6 @@
 # Custom Resource Definitions
 
-The Keycloak Operator provides several Custom Resource Definitions (CRDs) to manage Keycloak resources declaratively.
+The Keycloak Config Operator provides several Custom Resource Definitions (CRDs) to manage Keycloak resources declaratively.
 
 ## Resource Hierarchy
 

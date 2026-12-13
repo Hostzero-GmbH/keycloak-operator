@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Setup a Kind cluster for local development of the Keycloak Operator
+# Setup a Kind cluster for local development of the Keycloak Config Operator
 #
 # Usage:
 #   ./hack/setup-kind.sh [command]

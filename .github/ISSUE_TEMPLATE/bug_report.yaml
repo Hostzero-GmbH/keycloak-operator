@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug in the Keycloak Operator
+description: Report a bug in the Keycloak Config Operator
 labels: ["bug", "triage"]
 body:
   - type: markdown

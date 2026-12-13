@@ -1,6 +1,6 @@
 # Exporting Keycloak Resources
 
-The Keycloak Operator includes an `export` command that extracts resources from an existing Keycloak instance and generates Kubernetes CRD manifests. This is useful for:
+The Keycloak Config Operator includes an `export` command that extracts resources from an existing Keycloak instance and generates Kubernetes CRD manifests. This is useful for:
 
 - **Migration**: Moving from manual Keycloak configuration to operator-managed resources
 - **Discovery**: Generating manifests from an existing Keycloak setup

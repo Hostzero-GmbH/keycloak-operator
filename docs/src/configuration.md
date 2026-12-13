@@ -1,6 +1,6 @@
 # Configuration
 
-The Keycloak Operator can be configured through various mechanisms:
+The Keycloak Config Operator can be configured through various mechanisms:
 
 - **Helm Values**: For deployment-time configuration
 - **Environment Variables**: For runtime configuration
