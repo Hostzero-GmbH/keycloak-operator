@@ -1,6 +1,6 @@
 # About
 
-The Keycloak Operator is a Kubernetes operator developed by [**Hostzero**](https://hostzero.com) that manages Keycloak instances through the [Keycloak Admin API][1]. The overall goal is to provide a cloud-native management interface for Keycloak instances.
+The Keycloak Config Operator is a Kubernetes operator developed by [**Hostzero**](https://hostzero.com) that manages Keycloak instances through the [Keycloak Admin API][1]. The overall goal is to provide a cloud-native management interface for Keycloak instances.
 
 ## Features
 
@@ -19,7 +19,7 @@ The Keycloak Operator is a Kubernetes operator developed by [**Hostzero**](https
 
 ## Non-Goals
 
-* Manage the deployment of Keycloak instances (use Keycloak Operator or Helm for that)
+* Manage the deployment of Keycloak instances (use the official [Keycloak operator](https://www.keycloak.org/operator/installation) or Helm for that)
 * Support other IdM solutions than Keycloak
 
 ## Supported Resources

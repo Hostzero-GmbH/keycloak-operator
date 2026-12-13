@@ -1,6 +1,6 @@
 # Quick Start
 
-This guide will walk you through setting up the Keycloak Operator and creating your first managed resources.
+This guide will walk you through setting up the Keycloak Config Operator and creating your first managed resources.
 
 ## Prerequisites
 

@@ -36,7 +36,7 @@ Include the following information:
 
 This security policy covers:
 
-- The Keycloak Operator codebase
+- The Keycloak Config Operator codebase
 - The Helm chart
 - Official container images published to ghcr.io
 

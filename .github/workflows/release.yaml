@@ -7,7 +7,8 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  # Fixed name, not github.repository: the image path must not follow a repository rename.
+  IMAGE_NAME: ${{ github.repository_owner }}/keycloak-operator
   GO_VERSION: '1.26'
 
 permissions:

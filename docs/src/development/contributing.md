@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest in contributing to the Keycloak Operator!
+Thank you for your interest in contributing to the Keycloak Config Operator!
 
 ## Code of Conduct
 

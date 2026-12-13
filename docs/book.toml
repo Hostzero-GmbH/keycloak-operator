@@ -2,7 +2,7 @@
 authors = ["HostZero"]
 language = "en"
 src = "src"
-title = "Keycloak Operator"
+title = "Keycloak Config Operator"
 
 [output.html]
 git-repository-url = "https://github.com/Hostzero-GmbH/keycloak-operator/"

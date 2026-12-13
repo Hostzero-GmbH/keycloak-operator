@@ -1,4 +1,4 @@
-# Keycloak Operator
+# Keycloak Config Operator
 
 [![CI](https://github.com/Hostzero-GmbH/keycloak-operator/actions/workflows/ci.yaml/badge.svg)](https://github.com/Hostzero-GmbH/keycloak-operator/actions/workflows/ci.yaml)
 [![Release](https://github.com/Hostzero-GmbH/keycloak-operator/actions/workflows/release.yaml/badge.svg)](https://github.com/Hostzero-GmbH/keycloak-operator/actions/workflows/release.yaml)
@@ -8,7 +8,7 @@
 
 <sub>Sponsored by [Hostzero](https://hostzero.com)</sub>
 
-A Kubernetes operator for managing Keycloak resources declaratively. It uses the `keycloak.hostzero.com/v1beta1` API group.
+A Kubernetes operator that manages the configuration inside Keycloak (realms, clients, users and more) declaratively. It does not deploy Keycloak itself: use the official [Keycloak operator](https://www.keycloak.org/operator/installation) or Helm for that. It uses the `keycloak.hostzero.com/v1beta1` API group.
 
 ## Features
 
@@ -64,7 +64,7 @@ This operator manages Keycloak instances and their resources (realms, clients, u
 ┌─────────────────────────────────────────────────────────────┐
 │                    Kubernetes Cluster                        │
 │  ┌─────────────────┐    ┌──────────────────────────────────┐│
-│  │ Keycloak        │    │  Keycloak Operator                ││
+│  │ Keycloak        │    │  Keycloak Config Operator         ││
 │  │ Operator CRDs   │───▶│  ┌────────────────────────────┐  ││
 │  │                 │    │  │ Instance Controller        │  ││
 │  │ - Instance      │    │  ├────────────────────────────┤  ││

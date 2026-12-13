@@ -1,5 +1,5 @@
 name: Feature Request
-description: Suggest a new feature for the Keycloak Operator
+description: Suggest a new feature for the Keycloak Config Operator
 labels: ["enhancement"]
 body:
   - type: markdown

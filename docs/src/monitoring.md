@@ -1,6 +1,6 @@
 # Monitoring
 
-The Keycloak Operator exposes Prometheus metrics to enable comprehensive monitoring and alerting for your Keycloak resources.
+The Keycloak Config Operator exposes Prometheus metrics to enable comprehensive monitoring and alerting for your Keycloak resources.
 
 ## Metrics Endpoint
 

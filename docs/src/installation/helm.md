@@ -1,6 +1,6 @@
 # Helm Chart Installation
 
-The Keycloak Operator Helm chart provides a flexible way to deploy the operator with customizable settings.
+The Keycloak Config Operator Helm chart provides a flexible way to deploy the operator with customizable settings.
 
 ## Installation
 
