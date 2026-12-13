@@ -7,6 +7,7 @@
   - [Air-Gapped](./installation/air-gapped.md)
   - [Kind Cluster](./installation/kind.md)
 - [Exporting Resources](./export.md)
+- [Migrating from the Legacy Operator](./migrating-from-legacy-operator.md)
 - [Configuration](./configuration.md)
   - [Environment Variables](./configuration/environment.md)
   - [Helm Values](./configuration/helm-values.md)
