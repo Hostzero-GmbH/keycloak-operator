@@ -49,7 +49,14 @@ type CredentialSecretSpec struct {
 	// +optional
 	EmailKey string `json:"emailKey,omitempty"`
 
-	// PasswordPolicy configures password generation
+	// PasswordGeneration configures how the operator generates the password
+	// when it creates the secret.
+	// +optional
+	PasswordGeneration *PasswordGenerationSpec `json:"passwordGeneration,omitempty"`
+
+	// PasswordPolicy configures password generation.
+	//
+	// Deprecated: use passwordGeneration. Ignored when passwordGeneration is set.
 	// +optional
 	PasswordPolicy *PasswordPolicySpec `json:"passwordPolicy,omitempty"`
 }
@@ -68,7 +75,65 @@ func (s *CredentialSecretSpec) UsesDeprecatedSecretName() bool {
 	return s.SecretName != ""
 }
 
-// PasswordPolicySpec defines password generation policy
+// UsesDeprecatedPasswordPolicy reports whether the deprecated passwordPolicy is set.
+func (s *CredentialSecretSpec) UsesDeprecatedPasswordPolicy() bool {
+	return s.PasswordPolicy != nil
+}
+
+// PasswordGenerationSpec defines how the operator generates a password. These
+// are generation rules only: the operator does not read the realm's password
+// policy, so they have to be set to produce passwords the realm accepts.
+// +kubebuilder:validation:XValidation:rule="!has(self.minNumbers) || self.minNumbers == 0 || !has(self.includeNumbers) || self.includeNumbers",message="minNumbers must be unset or 0 when includeNumbers is false"
+// +kubebuilder:validation:XValidation:rule="!has(self.minSymbols) || self.minSymbols == 0 || !has(self.includeSymbols) || self.includeSymbols",message="minSymbols must be unset or 0 when includeSymbols is false"
+// +kubebuilder:validation:XValidation:rule="(has(self.minLowercase) ? self.minLowercase : 0) + (has(self.minUppercase) ? self.minUppercase : 0) + (has(self.minNumbers) ? self.minNumbers : 0) + (has(self.minSymbols) ? self.minSymbols : 0) <= (has(self.length) && self.length > 0 ? self.length : 24)",message="minimum character counts must not add up to more than length"
+type PasswordGenerationSpec struct {
+	// Length is the password length (default 24)
+	// +kubebuilder:default=24
+	// +optional
+	Length int `json:"length,omitempty"`
+
+	// IncludeNumbers includes numbers in the password
+	// +kubebuilder:default=true
+	// +optional
+	IncludeNumbers *bool `json:"includeNumbers,omitempty"`
+
+	// IncludeSymbols includes symbols in the password
+	// +kubebuilder:default=true
+	// +optional
+	IncludeSymbols *bool `json:"includeSymbols,omitempty"`
+
+	// Symbols is the set of characters used when includeSymbols is true.
+	// Defaults to "!#%*+-.:=?@_".
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Symbols string `json:"symbols,omitempty"`
+
+	// MinLowercase is the minimum number of lowercase letters (default 1)
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinLowercase *int `json:"minLowercase,omitempty"`
+
+	// MinUppercase is the minimum number of uppercase letters (default 1)
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinUppercase *int `json:"minUppercase,omitempty"`
+
+	// MinNumbers is the minimum number of numbers. Defaults to 1 when
+	// includeNumbers is true; must be unset or 0 otherwise.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinNumbers *int `json:"minNumbers,omitempty"`
+
+	// MinSymbols is the minimum number of symbols. Defaults to 1 when
+	// includeSymbols is true; must be unset or 0 otherwise.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinSymbols *int `json:"minSymbols,omitempty"`
+}
+
+// PasswordPolicySpec is the former name of the password generation settings.
+//
+// Deprecated: use PasswordGenerationSpec.
 type PasswordPolicySpec struct {
 	// Length is the password length (default 24)
 	// +kubebuilder:default=24
@@ -84,6 +149,22 @@ type PasswordPolicySpec struct {
 	// +kubebuilder:default=true
 	// +optional
 	IncludeSymbols *bool `json:"includeSymbols,omitempty"`
+}
+
+// GenerationRules returns the password generation settings, falling back to
+// the deprecated passwordPolicy field when passwordGeneration is not set.
+func (s *CredentialSecretSpec) GenerationRules() *PasswordGenerationSpec {
+	if s.PasswordGeneration != nil {
+		return s.PasswordGeneration
+	}
+	if s.PasswordPolicy != nil {
+		return &PasswordGenerationSpec{
+			Length:         s.PasswordPolicy.Length,
+			IncludeNumbers: s.PasswordPolicy.IncludeNumbers,
+			IncludeSymbols: s.PasswordPolicy.IncludeSymbols,
+		}
+	}
+	return nil
 }
 
 // KeycloakUserCredentialStatus defines the observed state of KeycloakUserCredential

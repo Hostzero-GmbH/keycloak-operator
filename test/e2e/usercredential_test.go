@@ -390,3 +390,116 @@ func TestKeycloakUserCredentialCleanup(t *testing.T) {
 		require.True(t, errors.IsNotFound(err), "Secret should be deleted with credential")
 	})
 }
+
+// A realm whose password policy asks for several digits and special
+// characters only accepts a generated password when passwordGeneration is set
+// to match: the operator does not read the realm policy itself.
+func TestKeycloakUserCredentialPasswordGeneration(t *testing.T) {
+	skipIfNoCluster(t)
+
+	instanceName, _ := getOrCreateInstance(t)
+
+	realmName := fmt.Sprintf("test-realm-usercred-gen-%d", time.Now().UnixNano())
+	realm := &keycloakv1beta1.KeycloakRealm{
+		ObjectMeta: metav1.ObjectMeta{Name: realmName, Namespace: testNamespace},
+		Spec: keycloakv1beta1.KeycloakRealmSpec{
+			InstanceRef: &keycloakv1beta1.ResourceRef{Name: instanceName},
+			RealmName:   strPtr(realmName),
+			Definition: rawJSON(`{
+				"enabled": true,
+				"passwordPolicy": "length(12) and lowerCase(2) and upperCase(2) and digits(3) and specialChars(3)"
+			}`),
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, realm))
+	t.Cleanup(func() {
+		k8sClient.Delete(ctx, realm)
+	})
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		updated := &keycloakv1beta1.KeycloakRealm{}
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: realm.Name, Namespace: realm.Namespace}, updated); err != nil {
+			return false, nil
+		}
+		return updated.Status.Ready, nil
+	})
+	require.NoError(t, err, "KeycloakRealm did not become ready")
+
+	userName := fmt.Sprintf("gen-user-%d", time.Now().UnixNano())
+	userDef := rawJSON(`{"enabled": true}`)
+	kcUser := &keycloakv1beta1.KeycloakUser{
+		ObjectMeta: metav1.ObjectMeta{Name: userName, Namespace: testNamespace},
+		Spec: keycloakv1beta1.KeycloakUserSpec{
+			RealmRef:   &keycloakv1beta1.ResourceRef{Name: realmName},
+			Username:   strPtr(userName),
+			Definition: &userDef,
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, kcUser))
+	t.Cleanup(func() {
+		k8sClient.Delete(ctx, kcUser)
+	})
+	err = wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		updated := &keycloakv1beta1.KeycloakUser{}
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: kcUser.Name, Namespace: kcUser.Namespace}, updated); err != nil {
+			return false, nil
+		}
+		return updated.Status.Ready, nil
+	})
+	require.NoError(t, err, "KeycloakUser did not become ready")
+
+	two, three := 2, 3
+	secretName := fmt.Sprintf("%s-secret", userName)
+	kcCred := &keycloakv1beta1.KeycloakUserCredential{
+		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-cred", userName), Namespace: testNamespace},
+		Spec: keycloakv1beta1.KeycloakUserCredentialSpec{
+			UserRef: keycloakv1beta1.ResourceRef{Name: userName},
+			UserSecret: keycloakv1beta1.CredentialSecretSpec{
+				Name:   secretName,
+				Create: true,
+				PasswordGeneration: &keycloakv1beta1.PasswordGenerationSpec{
+					Length:       12,
+					MinLowercase: &two,
+					MinUppercase: &two,
+					MinNumbers:   &three,
+					MinSymbols:   &three,
+				},
+			},
+		},
+	}
+	require.NoError(t, k8sClient.Create(ctx, kcCred))
+	t.Cleanup(func() {
+		k8sClient.Delete(ctx, kcCred)
+	})
+
+	updatedCred := &keycloakv1beta1.KeycloakUserCredential{}
+	err = wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: kcCred.Name, Namespace: kcCred.Namespace}, updatedCred); err != nil {
+			return false, nil
+		}
+		return updatedCred.Status.Ready, nil
+	})
+	require.NoError(t, err, "Keycloak did not accept the generated password: %s", updatedCred.Status.Message)
+
+	secret := &corev1.Secret{}
+	require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: secretName, Namespace: testNamespace}, secret))
+	password := string(secret.Data["password"])
+	require.Len(t, password, 12)
+
+	var lower, upper, digits, symbols int
+	for _, c := range password {
+		switch {
+		case c >= 'a' && c <= 'z':
+			lower++
+		case c >= 'A' && c <= 'Z':
+			upper++
+		case c >= '0' && c <= '9':
+			digits++
+		default:
+			symbols++
+		}
+	}
+	require.GreaterOrEqual(t, lower, 2, "lowercase letters in %q", password)
+	require.GreaterOrEqual(t, upper, 2, "uppercase letters in %q", password)
+	require.GreaterOrEqual(t, digits, 3, "digits in %q", password)
+	require.GreaterOrEqual(t, symbols, 3, "symbols in %q", password)
+}

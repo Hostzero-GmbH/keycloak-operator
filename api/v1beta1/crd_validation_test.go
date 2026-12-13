@@ -461,6 +461,64 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 			},
 			wantErrText: "at most one of clientRef or clientId may be set",
 		},
+		{
+			name: "KeycloakUserCredential accepts consistent password generation rules",
+			object: credentialWithGeneration("cred-valid", namespace, &PasswordGenerationSpec{
+				Length:         12,
+				IncludeSymbols: ptrTo(false),
+				MinLowercase:   ptrTo(4),
+				MinUppercase:   ptrTo(4),
+				MinNumbers:     ptrTo(4),
+				MinSymbols:     ptrTo(0),
+			}),
+		},
+		{
+			name: "KeycloakUserCredential accepts minimums up to the default length",
+			object: credentialWithGeneration("cred-default-length", namespace, &PasswordGenerationSpec{
+				MinNumbers: ptrTo(12),
+				MinSymbols: ptrTo(12),
+			}),
+		},
+		{
+			name: "KeycloakUserCredential rejects minNumbers without numbers",
+			object: credentialWithGeneration("cred-min-numbers", namespace, &PasswordGenerationSpec{
+				IncludeNumbers: ptrTo(false),
+				MinNumbers:     ptrTo(1),
+			}),
+			wantErrText: "minNumbers must be unset or 0 when includeNumbers is false",
+		},
+		{
+			name: "KeycloakUserCredential rejects minSymbols without symbols",
+			object: credentialWithGeneration("cred-min-symbols", namespace, &PasswordGenerationSpec{
+				IncludeSymbols: ptrTo(false),
+				MinSymbols:     ptrTo(2),
+			}),
+			wantErrText: "minSymbols must be unset or 0 when includeSymbols is false",
+		},
+		{
+			name: "KeycloakUserCredential rejects minimums above the length",
+			object: credentialWithGeneration("cred-min-sum", namespace, &PasswordGenerationSpec{
+				Length:     8,
+				MinNumbers: ptrTo(5),
+				MinSymbols: ptrTo(4),
+			}),
+			wantErrText: "minimum character counts must not add up to more than length",
+		},
+		{
+			name: "KeycloakUserCredential rejects minimums above the default length",
+			object: credentialWithGeneration("cred-min-sum-default", namespace, &PasswordGenerationSpec{
+				MinNumbers: ptrTo(13),
+				MinSymbols: ptrTo(12),
+			}),
+			wantErrText: "minimum character counts must not add up to more than length",
+		},
+		{
+			name: "KeycloakUserCredential rejects a negative minimum",
+			object: credentialWithGeneration("cred-min-negative", namespace, &PasswordGenerationSpec{
+				MinNumbers: ptrTo(-1),
+			}),
+			wantErrText: "should be greater than or equal to 0",
+		},
 	}
 
 	for _, tt := range tests {
@@ -527,4 +585,20 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 			t.Fatalf("expected immutability error, got %v", err)
 		}
 	})
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+func credentialWithGeneration(name, namespace string, rules *PasswordGenerationSpec) *KeycloakUserCredential {
+	return &KeycloakUserCredential{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Spec: KeycloakUserCredentialSpec{
+			UserRef: ResourceRef{Name: "user"},
+			UserSecret: CredentialSecretSpec{
+				Name:               name,
+				Create:             true,
+				PasswordGeneration: rules,
+			},
+		},
+	}
 }
