@@ -14,8 +14,8 @@ This section covers how to set up a development environment and contribute to th
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/Hostzero-GmbH/keycloak-operator.git
-   cd keycloak-operator
+   git clone https://github.com/Hostzero-GmbH/keycloak-config-operator.git
+   cd keycloak-config-operator
    ```
 
 2. Install dependencies:

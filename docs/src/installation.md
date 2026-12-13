@@ -49,8 +49,8 @@ For development or customization:
 
 ```shell
 # Clone the repository
-git clone https://github.com/Hostzero-GmbH/keycloak-operator.git
-cd keycloak-operator
+git clone https://github.com/Hostzero-GmbH/keycloak-config-operator.git
+cd keycloak-config-operator
 
 # Install CRDs
 make install

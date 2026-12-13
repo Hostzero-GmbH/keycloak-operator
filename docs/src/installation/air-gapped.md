@@ -10,7 +10,7 @@ Per release `vX.Y.Z`:
 |----------|----------|
 | Controller image (multi-arch) | `ghcr.io/hostzero-gmbh/keycloak-operator:vX.Y.Z` |
 | Helm chart | `oci://ghcr.io/hostzero-gmbh/charts/keycloak-operator:X.Y.Z` |
-| CRDs (optional, if not installed via chart) | `keycloak-operator-crds.yaml` on the [GitHub release](https://github.com/Hostzero-GmbH/keycloak-operator/releases) |
+| CRDs (optional, if not installed via chart) | `keycloak-operator-crds.yaml` on the [GitHub release](https://github.com/Hostzero-GmbH/keycloak-config-operator/releases) |
 
 All of them are public, no credentials needed on the connected side.
 

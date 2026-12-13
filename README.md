@@ -1,12 +1,14 @@
 # Keycloak Config Operator
 
-[![CI](https://github.com/Hostzero-GmbH/keycloak-operator/actions/workflows/ci.yaml/badge.svg)](https://github.com/Hostzero-GmbH/keycloak-operator/actions/workflows/ci.yaml)
-[![Release](https://github.com/Hostzero-GmbH/keycloak-operator/actions/workflows/release.yaml/badge.svg)](https://github.com/Hostzero-GmbH/keycloak-operator/actions/workflows/release.yaml)
+[![CI](https://github.com/Hostzero-GmbH/keycloak-config-operator/actions/workflows/ci.yaml/badge.svg)](https://github.com/Hostzero-GmbH/keycloak-config-operator/actions/workflows/ci.yaml)
+[![Release](https://github.com/Hostzero-GmbH/keycloak-config-operator/actions/workflows/release.yaml/badge.svg)](https://github.com/Hostzero-GmbH/keycloak-config-operator/actions/workflows/release.yaml)
 [![Go Report Card](https://goreportcard.com/badge/github.com/Hostzero-GmbH/keycloak-operator)](https://goreportcard.com/report/github.com/Hostzero-GmbH/keycloak-operator)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/hostzero-keycloak-operator)](https://artifacthub.io/packages/search?repo=hostzero-keycloak-operator)
 
 <sub>Sponsored by [Hostzero](https://hostzero.com)</sub>
+
+> Formerly named "Keycloak Operator". Only the name changed: chart, image, API group and CRDs are the same, so existing installations need no action.
 
 A Kubernetes operator that manages the configuration inside Keycloak (realms, clients, users and more) declaratively. It does not deploy Keycloak itself: use the official [Keycloak operator](https://www.keycloak.org/operator/installation) or Helm for that. It uses the `keycloak.hostzero.com/v1beta1` API group.
 

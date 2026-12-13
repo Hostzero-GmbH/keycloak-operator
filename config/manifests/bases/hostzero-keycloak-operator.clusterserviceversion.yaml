@@ -18,7 +18,7 @@ metadata:
     features.operators.openshift.io/token-auth-aws: "false"
     features.operators.openshift.io/token-auth-azure: "false"
     features.operators.openshift.io/token-auth-gcp: "false"
-    repository: https://github.com/Hostzero-GmbH/keycloak-operator
+    repository: https://github.com/Hostzero-GmbH/keycloak-config-operator
     support: Hostzero GmbH
   name: hostzero-keycloak-operator.v0.0.0
   namespace: placeholder
@@ -183,7 +183,7 @@ spec:
     ## Support
 
     ### Community Support
-    * GitHub Issues: https://github.com/Hostzero-GmbH/keycloak-operator/issues
+    * GitHub Issues: https://github.com/Hostzero-GmbH/keycloak-config-operator/issues
 
     ### Enterprise Support
     This operator is developed and maintained by **Hostzero GmbH**, a provider of sovereign IT infrastructure solutions. For organizations with critical infrastructure needs (KRITIS), we offer enterprise support with SLAs, security hardening, on-premises deployment assistance, 24/7 incident response, training and workshops.
@@ -224,7 +224,7 @@ spec:
   - name: Documentation
     url: https://keycloak-operator.hostzero.com
   - name: GitHub Repository
-    url: https://github.com/Hostzero-GmbH/keycloak-operator
+    url: https://github.com/Hostzero-GmbH/keycloak-config-operator
   - name: Hostzero GmbH
     url: https://hostzero.com
   maintainers:
