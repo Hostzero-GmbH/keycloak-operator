@@ -83,7 +83,7 @@ passwordGeneration:
 ```
 
 A minimum for a class that is not included, or minimums that add up to more than `length`, are
-rejected when the password is generated.
+rejected when the resource is applied.
 
 `userSecret.passwordPolicy` is the deprecated former name of this block. It still accepts `length`,
 `includeNumbers` and `includeSymbols`, and is ignored when `passwordGeneration` is set.

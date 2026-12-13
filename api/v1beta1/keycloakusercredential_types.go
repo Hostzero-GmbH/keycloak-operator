@@ -54,6 +54,9 @@ type CredentialSecretSpec struct {
 // PasswordGenerationSpec defines how the operator generates a password. These
 // are generation rules only: the operator does not read the realm's password
 // policy, so they have to be set to produce passwords the realm accepts.
+// +kubebuilder:validation:XValidation:rule="!has(self.minNumbers) || self.minNumbers == 0 || !has(self.includeNumbers) || self.includeNumbers",message="minNumbers must be unset or 0 when includeNumbers is false"
+// +kubebuilder:validation:XValidation:rule="!has(self.minSymbols) || self.minSymbols == 0 || !has(self.includeSymbols) || self.includeSymbols",message="minSymbols must be unset or 0 when includeSymbols is false"
+// +kubebuilder:validation:XValidation:rule="(has(self.minLowercase) ? self.minLowercase : 0) + (has(self.minUppercase) ? self.minUppercase : 0) + (has(self.minNumbers) ? self.minNumbers : 0) + (has(self.minSymbols) ? self.minSymbols : 0) <= (has(self.length) && self.length > 0 ? self.length : 24)",message="minimum character counts must not add up to more than length"
 type PasswordGenerationSpec struct {
 	// Length is the password length (default 24)
 	// +kubebuilder:default=24
