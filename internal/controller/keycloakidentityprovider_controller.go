@@ -179,19 +179,25 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 		// PUT. idpDefinitionsMatch cannot see changes to the masked
 		// clientSecret, so a hash mismatch against the last applied definition
 		// forces the PUT (#143).
-		needsUpdate := desiredHash != idp.Status.LastAppliedDefinitionHash
+		hashChanged := desiredHash != idp.Status.LastAppliedDefinitionHash
+		needsUpdate := hashChanged
+		var driftKeys []string
 		if !needsUpdate {
 			currentRaw, fetchErr := kc.GetIdentityProviderRaw(ctx, realmName, alias)
 			if fetchErr != nil {
 				log.Error(fetchErr, "failed to fetch current IdP state, falling through to update")
 				needsUpdate = true
+			} else if currentRaw == nil {
+				needsUpdate = true
 			} else {
-				needsUpdate = currentRaw == nil || !idpDefinitionsMatch(definition, currentRaw)
+				var driftErr error
+				driftKeys, driftErr = idpDriftKeys(definition, currentRaw)
+				needsUpdate = driftErr != nil || len(driftKeys) > 0
 			}
 		}
 
 		if needsUpdate {
-			log.Info("updating identity provider", "alias", alias, "realm", realmName)
+			log.Info("updating identity provider", withDriftKeys(driftKeys, "alias", alias, "realm", realmName, "definitionHashChanged", hashChanged)...)
 			if err := kc.UpdateIdentityProvider(ctx, realmName, alias, definition); err != nil {
 				RecordError(controllerName, "keycloak_api_error")
 				return r.updateStatus(ctx, idp, false, "UpdateFailed", fmt.Sprintf("Failed to update identity provider: %v", err), alias)

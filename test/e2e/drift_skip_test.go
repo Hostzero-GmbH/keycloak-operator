@@ -107,6 +107,73 @@ func TestDriftSkip(t *testing.T) {
 		require.Equal(t, final.Generation, final.Status.ObservedGeneration, "ObservedGeneration should track Generation")
 	})
 
+	// Keycloak 26.0 moved config.hideOnLoginPage to the top-level hideOnLogin
+	// and no longer returns the config key, while Keycloak 25 keeps it in
+	// config and rejects the top-level field. A definition that sets the
+	// config key must settle on every version instead of being PUT on each
+	// reconcile (#242).
+	t.Run("KeycloakIdentityProvider_HideOnLoginPageNoLoop", func(t *testing.T) {
+		realmName := createTestRealm(t, instanceName, "drift-idp-hide")
+		idpName := fmt.Sprintf("drift-idp-hide-%d", time.Now().UnixNano())
+
+		idp := &keycloakv1beta1.KeycloakIdentityProvider{
+			ObjectMeta: metav1.ObjectMeta{Name: idpName, Namespace: testNamespace},
+			Spec: keycloakv1beta1.KeycloakIdentityProviderSpec{
+				RealmRef: &keycloakv1beta1.ResourceRef{Name: realmName},
+				Alias:    strPtr(idpName),
+				Definition: rawJSON(`{
+					"providerId": "oidc",
+					"enabled": true,
+					"config": {
+						"clientId": "drift-client-id",
+						"authorizationUrl": "https://idp.example.com/auth",
+						"tokenUrl": "https://idp.example.com/token",
+						"hideOnLoginPage": "true"
+					}
+				}`),
+			},
+		}
+		require.NoError(t, k8sClient.Create(ctx, idp))
+		t.Cleanup(func() { k8sClient.Delete(ctx, idp) })
+		waitForIDPReady(t, idp.Name, idp.Namespace)
+
+		// The setting took effect, wherever this Keycloak version stores it.
+		hidden := func() bool {
+			raw, err := getInternalKeycloakClient(t).GetIdentityProviderRaw(ctx, realmName, idpName)
+			require.NoError(t, err)
+			var idpMap map[string]interface{}
+			require.NoError(t, json.Unmarshal(raw, &idpMap))
+			if top, ok := idpMap["hideOnLogin"].(bool); ok {
+				return top
+			}
+			cfg, _ := idpMap["config"].(map[string]interface{})
+			return cfg["hideOnLoginPage"] == "true"
+		}
+		require.True(t, hidden(), "the identity provider should be hidden on the login page")
+
+		updated := &keycloakv1beta1.KeycloakIdentityProvider{}
+		require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: idp.Name, Namespace: idp.Namespace}, updated))
+		since := time.Now().UTC()
+		bumpReconcile(t, updated)
+		assertOperatorLogged(t, since, "identity provider already in sync, skipping update", "alias", idpName)
+
+		// Changing the value still reaches Keycloak.
+		require.NoError(t, k8sClient.Get(ctx, types.NamespacedName{Name: idp.Name, Namespace: idp.Namespace}, updated))
+		updated.Spec.Definition = rawJSON(`{
+			"providerId": "oidc",
+			"enabled": true,
+			"config": {
+				"clientId": "drift-client-id",
+				"authorizationUrl": "https://idp.example.com/auth",
+				"tokenUrl": "https://idp.example.com/token",
+				"hideOnLoginPage": "false"
+			}
+		}`)
+		require.NoError(t, k8sClient.Update(ctx, updated))
+		require.Eventually(t, func() bool { return !hidden() }, timeout, interval,
+			"hideOnLoginPage=false should show the identity provider again")
+	})
+
 	t.Run("KeycloakIdentityProvider_SecretMaskNoLoop", func(t *testing.T) {
 		realmName := createTestRealm(t, instanceName, "drift-idp")
 
