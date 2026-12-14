@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,6 +98,7 @@ func (e *Exporter) Export(ctx context.Context) ([]ExportedResource, error) {
 		fn       func(ctx context.Context) ([]ExportedResource, error)
 	}{
 		{"realm", ResourceTypeRealm, e.exportRealm},
+		{"localizations", ResourceTypeLocalizations, e.exportRealmLocalizations},
 		{"client-scopes", ResourceTypeClientScopes, e.exportClientScopes},
 		{"clients", ResourceTypeClients, e.exportClients},
 		{"groups", ResourceTypeGroups, e.exportGroups},
@@ -140,6 +142,59 @@ func (e *Exporter) exportRealm(ctx context.Context) ([]ExportedResource, error) 
 
 	return []ExportedResource{resource}, nil
 }
+
+// exportRealmLocalizations emits one KeycloakRealmLocalization per locale
+// that has realm overrides. The realm GET never includes them
+// (localizationTexts is imported only at realm creation), so they are read
+// from the localization endpoints instead.
+func (e *Exporter) exportRealmLocalizations(ctx context.Context) ([]ExportedResource, error) {
+	locales, err := e.client.GetRealmLocalizationLocales(ctx, e.opts.Realm)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list localization locales: %w", err)
+	}
+
+	type localeTexts struct {
+		locale string
+		texts  map[string]string
+	}
+	var found []localeTexts
+	baseNames := map[string]int{}
+	for _, locale := range locales {
+		// Keycloak's API takes any locale string, the CRD only a language
+		// tag that is one path segment; a manifest with any other locale
+		// would be rejected on apply.
+		if !crdLocalePattern.MatchString(locale) {
+			e.log.Info("Skipping realm localization: the locale is not accepted by KeycloakRealmLocalization", "locale", locale)
+			continue
+		}
+		texts, err := e.client.GetRealmLocalizationTexts(ctx, e.opts.Realm, locale)
+		if err != nil {
+			e.log.Error(err, "Failed to get realm localization texts", "locale", locale)
+			continue
+		}
+		if len(texts) == 0 {
+			continue
+		}
+		found = append(found, localeTexts{locale: locale, texts: texts})
+		baseNames[realmLocalizationName(e.opts.RealmRef, locale, false)]++
+	}
+
+	// Names are sanitized (lowercased, "_" to "-", cut to 63 characters), so
+	// two locales can map to the same name, such as pt-BR and pt_BR. Those
+	// get a suffix derived from the locale instead of overwriting each other.
+	resources := make([]ExportedResource, 0, len(found))
+	for _, lt := range found {
+		collides := baseNames[realmLocalizationName(e.opts.RealmRef, lt.locale, false)] > 1
+		name := realmLocalizationName(e.opts.RealmRef, lt.locale, collides)
+		resources = append(resources, e.transformer.TransformRealmLocalization(name, lt.locale, lt.texts))
+	}
+
+	return resources, nil
+}
+
+// crdLocalePattern is the pattern of KeycloakRealmLocalization spec.locale
+// (the kubebuilder marker in api/v1beta1/keycloakrealmlocalization_types.go).
+var crdLocalePattern = regexp.MustCompile(`^[A-Za-z0-9]+([_-][A-Za-z0-9]+)*$`)
 
 func (e *Exporter) exportClientScopes(ctx context.Context) ([]ExportedResource, error) {
 	rawScopes, err := e.client.GetClientScopesRaw(ctx, e.opts.Realm)

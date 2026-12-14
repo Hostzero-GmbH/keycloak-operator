@@ -1,0 +1,12 @@
+apiVersion: keycloak.hostzero.com/v1beta1
+kind: KeycloakRealmLocalization
+metadata:
+  name: example-realm-de
+  namespace: default
+spec:
+  realmRef:
+    name: example-realm
+  locale: de
+  texts:
+    loginTitle: "Willkommen bei Example"
+    birthdate: "Geburtsdatum"

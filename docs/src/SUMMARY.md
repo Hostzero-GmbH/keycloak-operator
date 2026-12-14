@@ -31,6 +31,7 @@
   - [KeycloakOrganization](./crds/keycloakorganization.md)
   - [KeycloakAuthenticationFlow](./crds/keycloakauthenticationflow.md)
   - [KeycloakRequiredAction](./crds/keycloakrequiredaction.md)
+  - [KeycloakRealmLocalization](./crds/keycloakrealmlocalization.md)
 - [Monitoring](./monitoring.md)
 - [Architecture](./architecture.md)
 - [Development](./development.md)

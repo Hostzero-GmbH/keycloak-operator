@@ -519,6 +519,58 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 			}),
 			wantErrText: "should be greater than or equal to 0",
 		},
+		{
+			name: "KeycloakRealmLocalization accepts a realm reference and a locale",
+			object: &KeycloakRealmLocalization{
+				ObjectMeta: metav1.ObjectMeta{Name: "localization-de", Namespace: namespace},
+				Spec: KeycloakRealmLocalizationSpec{
+					RealmRef: &ResourceRef{Name: "realm"},
+					Locale:   ptrTo("de"),
+					Texts:    map[string]string{"hello": "Welt"},
+				},
+			},
+		},
+		{
+			name: "KeycloakRealmLocalization accepts a region subtag",
+			object: &KeycloakRealmLocalization{
+				ObjectMeta: metav1.ObjectMeta{Name: "localization-pt-br", Namespace: namespace},
+				Spec: KeycloakRealmLocalizationSpec{
+					ClusterRealmRef: &ClusterResourceRef{Name: "cluster-realm"},
+					Locale:          ptrTo("pt-BR"),
+				},
+			},
+		},
+		{
+			name: "KeycloakRealmLocalization rejects both realm references",
+			object: &KeycloakRealmLocalization{
+				ObjectMeta: metav1.ObjectMeta{Name: "localization-both", Namespace: namespace},
+				Spec: KeycloakRealmLocalizationSpec{
+					RealmRef:        &ResourceRef{Name: "realm"},
+					ClusterRealmRef: &ClusterResourceRef{Name: "cluster-realm"},
+					Locale:          ptrTo("de"),
+				},
+			},
+			wantErrText: "exactly one of realmRef or clusterRealmRef must be set",
+		},
+		{
+			name: "KeycloakRealmLocalization rejects a missing locale",
+			object: &KeycloakRealmLocalization{
+				ObjectMeta: metav1.ObjectMeta{Name: "localization-no-locale", Namespace: namespace},
+				Spec:       KeycloakRealmLocalizationSpec{RealmRef: &ResourceRef{Name: "realm"}},
+			},
+			wantErrText: "spec.locale: Required value",
+		},
+		{
+			name: "KeycloakRealmLocalization rejects a locale that is not a path segment",
+			object: &KeycloakRealmLocalization{
+				ObjectMeta: metav1.ObjectMeta{Name: "localization-slash", Namespace: namespace},
+				Spec: KeycloakRealmLocalizationSpec{
+					RealmRef: &ResourceRef{Name: "realm"},
+					Locale:   ptrTo("de/../en"),
+				},
+			},
+			wantErrText: "spec.locale in body should match",
+		},
 	}
 
 	for _, tt := range tests {
@@ -582,6 +634,18 @@ func TestCRDReferenceChoiceValidation(t *testing.T) {
 		component.Spec.ParentComponentRef = &ResourceRef{Name: "other-ldap"}
 		err := k8sClient.Update(ctx, component)
 		if err == nil || !strings.Contains(err.Error(), "spec.parentComponentRef is immutable") {
+			t.Fatalf("expected immutability error, got %v", err)
+		}
+	})
+
+	t.Run("KeycloakRealmLocalization rejects a locale change", func(t *testing.T) {
+		localization := &KeycloakRealmLocalization{}
+		if err := k8sClient.Get(ctx, client.ObjectKey{Name: "localization-de", Namespace: namespace}, localization); err != nil {
+			t.Fatalf("get localization: %v", err)
+		}
+		localization.Spec.Locale = ptrTo("en")
+		err := k8sClient.Update(ctx, localization)
+		if err == nil || !strings.Contains(err.Error(), "spec.locale is immutable") {
 			t.Fatalf("expected immutability error, got %v", err)
 		}
 	})

@@ -277,6 +277,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = (&controller.KeycloakRealmLocalizationReconciler{
+		Client:        mgr.GetClient(),
+		Scheme:        mgr.GetScheme(),
+		ClientManager: clientManager,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "KeycloakRealmLocalization")
+		os.Exit(1)
+	}
+
 	if err = (&controller.KeycloakAuthenticationFlowReconciler{
 		Client:        mgr.GetClient(),
 		Scheme:        mgr.GetScheme(),

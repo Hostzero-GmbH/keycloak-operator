@@ -23,6 +23,7 @@ KeycloakInstance / ClusterKeycloakInstance
             │       └── KeycloakIdentityProviderMapper
             ├── KeycloakAuthenticationFlow
             ├── KeycloakRequiredAction
+            ├── KeycloakRealmLocalization (realm overrides, one per locale)
             └── KeycloakOrganization (requires Keycloak 26+)
 ```
 
@@ -41,6 +42,7 @@ KeycloakInstance / ClusterKeycloakInstance
 |-----|-------------|--------|
 | [KeycloakRealm](./crds/keycloakrealm.md) | Realm configuration | KeycloakInstance |
 | [ClusterKeycloakRealm](./crds/clusterkeycloakrealm.md) | Cluster-scoped realm | ClusterKeycloakInstance |
+| [KeycloakRealmLocalization](./crds/keycloakrealmlocalization.md) | Realm overrides (localization texts) of one locale | KeycloakRealm |
 
 ### OAuth & Client Resources
 
@@ -104,7 +106,7 @@ spec:
 
 **Every datum has exactly one home.** A value that belongs to a typed layer must not also be configured inside `definition`: an identifier in the definition is tolerated only when it matches the spec field, and a conflicting value sets `Ready=False`.
 
-Fully typed CRDs without a `definition` (KeycloakInstance, KeycloakRoleMapping, KeycloakUserCredential) are operator constructs rather than representation mirrors, so they have no payload layer.
+Fully typed CRDs without a `definition` (KeycloakInstance, KeycloakRoleMapping, KeycloakUserCredential) are operator constructs rather than representation mirrors, so they have no payload layer. KeycloakRealmLocalization is typed for a different reason: its payload is a plain key-to-text map that the resource owns completely, so it is the typed `texts` field rather than a `definition` whose omitted fields would be left alone.
 
 For contributors, the layer of a new field follows mechanically:
 
@@ -120,7 +122,7 @@ For contributors, the layer of a new field follows mechanically:
 | CRD | Placement refs |
 |-----|----------------|
 | `KeycloakRealm`, `ClusterKeycloakRealm` | `instanceRef` / `clusterInstanceRef` |
-| `KeycloakClient`, `KeycloakClientScope`, `KeycloakComponent`, `KeycloakOrganization`, `KeycloakIdentityProvider`, `KeycloakRequiredAction`, `KeycloakAuthenticationFlow` | `realmRef` / `clusterRealmRef` |
+| `KeycloakClient`, `KeycloakClientScope`, `KeycloakComponent`, `KeycloakOrganization`, `KeycloakIdentityProvider`, `KeycloakRequiredAction`, `KeycloakAuthenticationFlow`, `KeycloakRealmLocalization` | `realmRef` / `clusterRealmRef` |
 | `KeycloakRole`, `KeycloakUser` | `realmRef` / `clusterRealmRef` / `clientRef` |
 | `KeycloakGroup` | `realmRef` / `clusterRealmRef` / `parentGroupRef` |
 | `KeycloakProtocolMapper` | `clientRef` / `clientScopeRef` |

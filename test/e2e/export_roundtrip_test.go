@@ -407,6 +407,17 @@ func TestExportRoundTrip(t *testing.T) {
 		return len(groups) == 2, nil
 	}), "source user did not get both group memberships")
 
+	// Realm overrides: never part of the realm GET, exported per locale (#202).
+	localization := &keycloakv1beta1.KeycloakRealmLocalization{
+		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("src-l10n-%d", suffix), Namespace: testNamespace},
+		Spec: keycloakv1beta1.KeycloakRealmLocalizationSpec{
+			RealmRef: &keycloakv1beta1.ResourceRef{Name: sourceRealm},
+			Locale:   strPtr("de"),
+			Texts:    map[string]string{"birthdate": "Geburtsdatum", "rt-key": "Rundreise"},
+		},
+	}
+	createAndWaitReady(t, localization)
+
 	targetRealmCR := fmt.Sprintf("rt-dst-%d", suffix)
 	targetRealm := createNamedRealmWithOrganizations(t, instanceName, targetRealmCR)
 
@@ -446,6 +457,7 @@ func TestExportRoundTrip(t *testing.T) {
 		"KeycloakComponent/clientregistrationpolicy-" + componentName,
 		"KeycloakComponent/" + ldapProviderCR,
 		"KeycloakComponent/" + ldapMapperCR,
+		"KeycloakRealmLocalization/" + targetRealmCR + "-de",
 	} {
 		expected[key] = true
 	}
@@ -507,7 +519,8 @@ func TestExportRoundTrip(t *testing.T) {
 	// period, so users go after groups and role mappings after users.
 	tiers := [][]string{
 		{"KeycloakClientScope", "KeycloakClient", "KeycloakGroup", "KeycloakRole", "KeycloakComponent",
-			"KeycloakOrganization", "KeycloakIdentityProvider", "KeycloakIdentityProviderMapper", "KeycloakProtocolMapper"},
+			"KeycloakOrganization", "KeycloakIdentityProvider", "KeycloakIdentityProviderMapper", "KeycloakProtocolMapper",
+			"KeycloakRealmLocalization"},
 		{"KeycloakUser"},
 		{"KeycloakRoleMapping"},
 	}

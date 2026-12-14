@@ -238,6 +238,7 @@ Common properties:
 | `identityProviderMappers` | [KeycloakIdentityProviderMapper](keycloakidentityprovidermapper.md) |
 | `requiredActions` | [KeycloakRequiredAction](keycloakrequiredaction.md) |
 | `organizations` | [KeycloakOrganization](keycloakorganization.md) |
+| `localizationTexts` | [KeycloakRealmLocalization](keycloakrealmlocalization.md), one per locale ([migrating](keycloakrealmlocalization.md#migrating-from-localizationtexts)) |
 
 Keycloak only imports these when a realm is created; `GET /admin/realms/{realm}` leaves them out and `PUT` ignores them. A realm declaring them would therefore never settle in drift detection and would re-send the realm on every reconcile while the nested entries never changed in Keycloak. See [Spec Layout](../crds.md#spec-layout) for the rule behind this. Flow *bindings* such as `browserFlow` are realm attributes and stay in `definition`; see [Binding Custom Authentication Flows](#binding-custom-authentication-flows).
 

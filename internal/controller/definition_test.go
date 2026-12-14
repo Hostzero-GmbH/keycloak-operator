@@ -96,6 +96,11 @@ func TestRejectRealmNestedCollections(t *testing.T) {
 			wantKind:   "KeycloakClient",
 		},
 		{
+			name:       "localizationTexts is rejected",
+			definition: `{"localizationTexts": {"de": {"hello": "Welt"}}}`,
+			wantKind:   "KeycloakRealmLocalization",
+		},
+		{
 			name:       "first key in sorted order is reported",
 			definition: `{"users": [], "components": {}}`,
 			wantKind:   "KeycloakComponent",
@@ -127,7 +132,8 @@ func TestRealmNestedCollectionsNameKnownKinds(t *testing.T) {
 		"KeycloakAuthenticationFlow": true, "KeycloakClient": true, "KeycloakClientScope": true,
 		"KeycloakComponent": true, "KeycloakGroup": true, "KeycloakIdentityProvider": true,
 		"KeycloakIdentityProviderMapper": true, "KeycloakOrganization": true,
-		"KeycloakRequiredAction": true, "KeycloakRole": true, "KeycloakUser": true,
+		"KeycloakRealmLocalization": true, "KeycloakRequiredAction": true, "KeycloakRole": true,
+		"KeycloakUser": true,
 	}
 	for key, kind := range keycloakv1beta1.RealmNestedCollections {
 		if !known[kind] {

@@ -170,7 +170,8 @@ func TestTransformRealm_StripsNestedCollections(t *testing.T) {
 		"identityProviderMappers": [{"name": "m", "identityProviderAlias": "github"}],
 		"clients": [{"clientId": "app"}],
 		"authenticationFlows": [{"alias": "custom-browser"}],
-		"components": {"org.keycloak.userprofile.UserProfileProvider": []}
+		"components": {"org.keycloak.userprofile.UserProfileProvider": []},
+		"localizationTexts": {"de": {"hello": "Welt"}}
 	}`)
 	res, err := tr.TransformRealm(raw, "demo")
 	if err != nil {

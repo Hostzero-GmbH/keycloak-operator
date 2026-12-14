@@ -1,6 +1,8 @@
 package export
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -73,6 +75,52 @@ func (t *Transformer) TransformRealm(raw json.RawMessage, realmName string) (Exp
 		APIVersion: "keycloak.hostzero.com/v1beta1",
 		Object:     realm,
 	}, nil
+}
+
+// realmLocalizationName is the realm reference plus the locale, so the
+// resources of several realms can share a namespace. With disambiguate, a
+// short hash of the locale is appended for locales whose sanitized names
+// collide.
+func realmLocalizationName(realmRef, locale string, disambiguate bool) string {
+	name := sanitizeName(realmRef + "-" + locale)
+	if !disambiguate {
+		return name
+	}
+	sum := sha256.Sum256([]byte(locale))
+	suffix := hex.EncodeToString(sum[:])[:8]
+	if maxBase := 63 - len(suffix) - 1; len(name) > maxBase {
+		name = strings.TrimRight(name[:maxBase], "-")
+	}
+	return name + "-" + suffix
+}
+
+// TransformRealmLocalization builds the KeycloakRealmLocalization named name
+// for the realm overrides of one locale.
+func (t *Transformer) TransformRealmLocalization(name, locale string, texts map[string]string) ExportedResource {
+	localization := &keycloakv1beta1.KeycloakRealmLocalization{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: "keycloak.hostzero.com/v1beta1",
+			Kind:       "KeycloakRealmLocalization",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: t.opts.TargetNamespace,
+		},
+		Spec: keycloakv1beta1.KeycloakRealmLocalizationSpec{
+			RealmRef: &keycloakv1beta1.ResourceRef{
+				Name: t.opts.RealmRef,
+			},
+			Locale: strPtr(locale),
+			Texts:  texts,
+		},
+	}
+
+	return ExportedResource{
+		Kind:       "KeycloakRealmLocalization",
+		Name:       localization.Name,
+		APIVersion: "keycloak.hostzero.com/v1beta1",
+		Object:     localization,
+	}
 }
 
 // TransformClient transforms a client JSON to KeycloakClient
