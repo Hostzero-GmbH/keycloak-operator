@@ -156,11 +156,21 @@ func (r *KeycloakClientReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 	}
 
-	// Extract client scope assignments before sending to Keycloak.
-	// Keycloak's client REST API ignores these fields — they require dedicated
-	// scope-assignment endpoints, which we call after create/update.
-	desiredDefaultScopes, hasDefaultScopes := extractStringSliceFromDefinition(definition, "defaultClientScopes")
-	desiredOptionalScopes, hasOptionalScopes := extractStringSliceFromDefinition(definition, "optionalClientScopes")
+	// Resolve the client scope assignments from the typed spec fields, falling
+	// back to the deprecated definition keys. Keycloak's client REST API
+	// ignores these keys, so they are removed from the definition before it is
+	// sent; the dedicated scope-assignment endpoints are called after
+	// create/update.
+	desiredDefaultScopes, hasDefaultScopes, err := resolveClientScopes(ctx, kcClient, kcClient.Spec.DefaultClientScopes, definition, "defaultClientScopes")
+	if err != nil {
+		RecordError(controllerName, "invalid_definition")
+		return r.updateStatus(ctx, kcClient, false, ConflictingClientScopesReason, err.Error(), "", instanceRef, realmRef)
+	}
+	desiredOptionalScopes, hasOptionalScopes, err := resolveClientScopes(ctx, kcClient, kcClient.Spec.OptionalClientScopes, definition, "optionalClientScopes")
+	if err != nil {
+		RecordError(controllerName, "invalid_definition")
+		return r.updateStatus(ctx, kcClient, false, ConflictingClientScopesReason, err.Error(), "", instanceRef, realmRef)
+	}
 	definition = removeFieldFromDefinition(definition, "defaultClientScopes")
 	definition = removeFieldFromDefinition(definition, "optionalClientScopes")
 
@@ -463,6 +473,50 @@ func (r *KeycloakClientReconciler) reconcileScopeAssignments(
 	}
 
 	return nil
+}
+
+// ConflictingClientScopesReason is the status/condition reason used when a
+// client scope list is set both in its spec field and, with different scopes,
+// in the deprecated definition key.
+const ConflictingClientScopesReason = "ConflictingClientScopes"
+
+// resolveClientScopes returns the desired scope names for one of the two
+// assignment lists and whether the list is managed at all. field is both the
+// spec field name and the deprecated key inside spec.definition.
+//
+// The spec field is used when set. Without it the definition key is used, as
+// before the spec fields existed, and a deprecation warning is logged. With
+// both set, the definition key is tolerated only when it names the same scopes
+// (order ignored), so a manifest migrates by adding the spec field alone.
+func resolveClientScopes(ctx context.Context, kcClient *keycloakv1beta1.KeycloakClient, typed *[]string, definition []byte, field string) ([]string, bool, error) {
+	fromDefinition, inDefinition := extractStringSliceFromDefinition(definition, field)
+	if typed == nil {
+		if inDefinition {
+			warnDeprecatedField(ctx, kcClient, "spec.definition."+field, "spec."+field)
+		}
+		return fromDefinition, inDefinition, nil
+	}
+	if inDefinition && !sameStringSet(*typed, fromDefinition) {
+		return nil, false, fmt.Errorf("spec.%s %q conflicts with %s %q in spec.definition; remove the key from the definition", field, *typed, field, fromDefinition)
+	}
+	return *typed, true, nil
+}
+
+// sameStringSet reports whether a and b hold the same strings, ignoring order
+// and duplicates.
+func sameStringSet(a, b []string) bool {
+	set := make(map[string]bool, len(a))
+	for _, s := range a {
+		set[s] = true
+	}
+	seen := make(map[string]bool, len(b))
+	for _, s := range b {
+		if !set[s] {
+			return false
+		}
+		seen[s] = true
+	}
+	return len(seen) == len(set)
 }
 
 // extractStringSliceFromDefinition extracts a string slice field from the

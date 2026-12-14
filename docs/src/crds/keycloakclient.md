@@ -32,6 +32,13 @@ spec:
     publicClient: false
     # ... any other Keycloak client properties
   
+  # Optional: Client scopes assigned to this client, by name
+  defaultClientScopes:
+    - profile
+    - email
+  optionalClientScopes:
+    - phone
+  
   # Optional: Configure client secret handling
   clientSecretRef:
     name: my-app-credentials
@@ -322,14 +329,44 @@ spec:
 
 If the specified alias does not match any authentication flow in the realm, the operator reports a `FlowAliasResolutionFailed` status with a descriptive error message.
 
+## Client Scope Assignments
+
+`spec.defaultClientScopes` and `spec.optionalClientScopes` set which client scopes are assigned to the client. Each takes scope names: built-in scopes such as `profile` or `email`, or the name of a scope managed by a [KeycloakClientScope](keycloakclientscope.md).
+
+```yaml
+spec:
+  clientId: my-app
+  defaultClientScopes:
+    - profile
+    - email
+  optionalClientScopes:
+    - phone
+```
+
+- **Omitted:** the operator does not manage that list. Keycloak assigns the realm's default scopes when it creates the client, and later changes in Keycloak are left alone.
+- **A list:** the client gets exactly those scopes. Scopes assigned in Keycloak that are not listed are removed.
+- **An empty list (`[]`):** all scopes of that type are removed.
+
+The two fields are independent, so you can manage one list and leave the other to Keycloak. A name that matches no client scope in the realm is reported as `ScopeSyncFailed`.
+
+### Deprecated: the keys inside `definition`
+
+Before these fields existed, the same lists were set as `defaultClientScopes` and `optionalClientScopes` inside `spec.definition`. That form is deprecated. It keeps working in `v1beta1` and will be removed in the next API version.
+
+- When only the `definition` key is set, the operator uses it and logs a deprecation warning.
+- When the spec field is set, it is used. A `definition` key may stay next to it as long as it names the same scopes (order does not matter).
+- When both are set and name different scopes, the client reports `Ready=False` with reason `ConflictingClientScopes`. Remove the key from the definition.
+
+To migrate, move the two keys up one level from `definition` into `spec`. Nothing changes in Keycloak. The [exporter](../export.md) writes the spec fields.
+
 ## Definition Properties
 
 `definition` is the Keycloak [ClientRepresentation](https://www.keycloak.org/docs-api/latest/rest-api/index.html#ClientRepresentation),
 passed through verbatim. Any property Keycloak accepts can be set here, not just
 the ones listed below. Three keys are handled specially: `clientId` belongs in
-`spec.clientId`, `defaultClientScopes` and `optionalClientScopes` are applied
-through Keycloak's scope-assignment endpoints instead of the client update, and
-`protocolMappers` is rejected in favour of
+`spec.clientId`, `defaultClientScopes` and `optionalClientScopes` belong in the
+spec fields of the same name (see [Client Scope Assignments](#client-scope-assignments)),
+and `protocolMappers` is rejected in favour of
 [KeycloakProtocolMapper](keycloakprotocolmapper.md).
 
 Commonly used properties:

@@ -25,10 +25,26 @@ type KeycloakClientSpec struct {
 	ClientId *string `json:"clientId,omitempty"`
 
 	// Definition contains the Keycloak ClientRepresentation. Set the client ID
-	// via spec.clientId.
+	// via spec.clientId and the client scope assignments via
+	// spec.defaultClientScopes and spec.optionalClientScopes.
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
 	Definition *runtime.RawExtension `json:"definition,omitempty"`
+
+	// DefaultClientScopes is the authoritative set of default client scope
+	// names for this client, applied through Keycloak's scope-assignment
+	// endpoints. When omitted, default scopes are not managed; an empty list
+	// removes all of them. It replaces the deprecated defaultClientScopes key
+	// in spec.definition, which keeps working in v1beta1 when this field is
+	// not set. Setting both with different scopes is an error.
+	// +optional
+	DefaultClientScopes *[]string `json:"defaultClientScopes,omitempty"`
+
+	// OptionalClientScopes is the authoritative set of optional client scope
+	// names for this client. It behaves as DefaultClientScopes and replaces
+	// the deprecated optionalClientScopes key in spec.definition.
+	// +optional
+	OptionalClientScopes *[]string `json:"optionalClientScopes,omitempty"`
 
 	// ClientSecretRef configures the Kubernetes Secret for client credentials.
 	// If the secret exists, its value is used. If it doesn't exist and Create is true,

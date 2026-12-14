@@ -2,6 +2,7 @@ package export
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -309,5 +310,50 @@ func TestTransformUser_RequiredActionsMoveToInitialRequiredActions(t *testing.T)
 				t.Errorf("initialRequiredActions = %v, want %v", user.Spec.InitialRequiredActions, tc.want)
 			}
 		})
+	}
+}
+
+func TestTransformClient_ScopeAssignmentsBecomeSpecFields(t *testing.T) {
+	tr := NewTransformer(TransformerOptions{TargetNamespace: "ns", RealmRef: "my-realm"})
+	raw := json.RawMessage(`{
+		"id": "uuid", "clientId": "app", "publicClient": true,
+		"defaultClientScopes": ["web-origins", "profile", "email"],
+		"optionalClientScopes": []
+	}`)
+
+	res, err := tr.TransformClient(raw, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := res.Object.(*keycloakv1beta1.KeycloakClient)
+
+	if client.Spec.DefaultClientScopes == nil || !reflect.DeepEqual(*client.Spec.DefaultClientScopes, []string{"email", "profile", "web-origins"}) {
+		t.Errorf("defaultClientScopes = %v, want the sorted names", client.Spec.DefaultClientScopes)
+	}
+	// An empty list is an explicit "no optional scopes" and must survive.
+	if client.Spec.OptionalClientScopes == nil || len(*client.Spec.OptionalClientScopes) != 0 {
+		t.Errorf("optionalClientScopes = %v, want an empty list", client.Spec.OptionalClientScopes)
+	}
+
+	var definition map[string]interface{}
+	if err := json.Unmarshal(client.Spec.Definition.Raw, &definition); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"defaultClientScopes", "optionalClientScopes"} {
+		if _, ok := definition[key]; ok {
+			t.Errorf("definition still contains %s", key)
+		}
+	}
+}
+
+func TestTransformClient_NoScopeListsLeavesSpecFieldsUnset(t *testing.T) {
+	tr := NewTransformer(TransformerOptions{TargetNamespace: "ns", RealmRef: "my-realm"})
+	res, err := tr.TransformClient(json.RawMessage(`{"clientId": "app", "publicClient": true}`), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := res.Object.(*keycloakv1beta1.KeycloakClient)
+	if client.Spec.DefaultClientScopes != nil || client.Spec.OptionalClientScopes != nil {
+		t.Errorf("scope fields = %v / %v, want both unset", client.Spec.DefaultClientScopes, client.Spec.OptionalClientScopes)
 	}
 }
