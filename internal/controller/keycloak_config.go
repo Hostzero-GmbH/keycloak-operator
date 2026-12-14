@@ -426,6 +426,48 @@ type RealmResolution struct {
 	ClusterRealm *keycloakv1beta1.ClusterKeycloakRealm
 }
 
+// StatusRealm returns the resolved realm in the form reported in a resource's
+// status.realm: "<namespace>/<name>" for a KeycloakRealm, the bare name for a
+// ClusterKeycloakRealm.
+func (res *RealmResolution) StatusRealm() *keycloakv1beta1.RealmRef {
+	ref := &keycloakv1beta1.RealmRef{}
+	switch {
+	case res.ClusterRealm != nil:
+		ref.ClusterRealmRef = res.ClusterRealm.Name
+	case res.Realm != nil:
+		ref.RealmRef = fmt.Sprintf("%s/%s", res.Realm.Namespace, res.Realm.Name)
+	}
+	return ref
+}
+
+// StatusInstance returns the instance the resolved realm lives on, in the form
+// reported in a resource's status.instance: "<namespace>/<name>" for a
+// KeycloakInstance, the bare name for a ClusterKeycloakInstance.
+func (res *RealmResolution) StatusInstance() *keycloakv1beta1.InstanceRef {
+	ref := &keycloakv1beta1.InstanceRef{}
+	switch {
+	case res.ClusterRealm != nil && res.ClusterRealm.Spec.ClusterInstanceRef != nil:
+		ref.ClusterInstanceRef = res.ClusterRealm.Spec.ClusterInstanceRef.Name
+	case res.ClusterRealm != nil && res.ClusterRealm.Spec.InstanceRef != nil:
+		ref.InstanceRef = fmt.Sprintf("%s/%s", res.ClusterRealm.Spec.InstanceRef.Namespace, res.ClusterRealm.Spec.InstanceRef.Name)
+	case res.Realm != nil && res.Realm.Spec.ClusterInstanceRef != nil:
+		ref.ClusterInstanceRef = res.Realm.Spec.ClusterInstanceRef.Name
+	case res.Realm != nil && res.Realm.Spec.InstanceRef != nil:
+		ref.InstanceRef = fmt.Sprintf("%s/%s", res.Realm.Namespace, res.Realm.Spec.InstanceRef.Name)
+	}
+	return ref
+}
+
+// RecordIn stores the resolved references in a resource's status.instance and
+// status.realm fields. Every controller of a realm-scoped kind calls it after
+// ResolveRealm succeeds; the next status write persists the values. When
+// resolution fails nothing is recorded, so the status keeps the references
+// that were resolved last.
+func (res *RealmResolution) RecordIn(instance **keycloakv1beta1.InstanceRef, realm **keycloakv1beta1.RealmRef) {
+	*instance = res.StatusInstance()
+	*realm = res.StatusRealm()
+}
+
 // ResolveRealm resolves a resource's realmRef or clusterRealmRef to a ready
 // Keycloak admin client, following the realm's instanceRef or
 // clusterInstanceRef. It is the single source of truth for realm reference
@@ -506,16 +548,12 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 	return &RealmResolution{Client: kc, RealmName: realm.Status.RealmName, Version: version, Realm: realm}, nil
 }
 
-// GetKeycloakClientAndRealmForIDP resolves the Keycloak admin client and the
-// realm name for a KeycloakIdentityProvider, following its realmRef or
-// clusterRealmRef. This is the shared resolver used by both the
-// KeycloakIdentityProvider and KeycloakIdentityProviderMapper controllers.
-func GetKeycloakClientAndRealmForIDP(ctx context.Context, c client.Client, clientManager *keycloak.ClientManager, idp *keycloakv1beta1.KeycloakIdentityProvider) (*keycloak.Client, string, error) {
-	res, err := ResolveRealm(ctx, c, clientManager, idp.Namespace, idp.Spec.RealmRef, idp.Spec.ClusterRealmRef)
-	if err != nil {
-		return nil, "", err
-	}
-	return res.Client, res.RealmName, nil
+// ResolveRealmForIDP resolves the realm of a KeycloakIdentityProvider,
+// following its realmRef or clusterRealmRef. This is the shared resolver used
+// by both the KeycloakIdentityProvider and KeycloakIdentityProviderMapper
+// controllers.
+func ResolveRealmForIDP(ctx context.Context, c client.Client, clientManager *keycloak.ClientManager, idp *keycloakv1beta1.KeycloakIdentityProvider) (*RealmResolution, error) {
+	return ResolveRealm(ctx, c, clientManager, idp.Namespace, idp.Spec.RealmRef, idp.Spec.ClusterRealmRef)
 }
 
 // mergeDefinitionConfig merges secretData into definition.config. If the

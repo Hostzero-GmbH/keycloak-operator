@@ -392,6 +392,7 @@ func (r *KeycloakComponentReconciler) getKeycloakClientAndRealm(ctx context.Cont
 	if err != nil {
 		return nil, "", "", err
 	}
+	res.RecordIn(&component.Status.Instance, &component.Status.Realm)
 
 	// An optional realm id may live in the realm's definition; the realm name
 	// itself is the resolved identifier from status.

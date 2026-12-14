@@ -48,9 +48,9 @@ status:
   resourcePath: "/admin/realms/my-realm/identity-provider/instances/my-idp"
   organizationID: "12345678-1234-1234-1234-123456789abc"
   instance:
-    instanceRef: my-keycloak
+    instanceRef: keycloak/my-keycloak   # <namespace>/<name>
   realm:
-    realmRef: my-realm
+    realmRef: keycloak/my-realm   # <namespace>/<name>
   conditions:
     - type: Ready
       status: "True"

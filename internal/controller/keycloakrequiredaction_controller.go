@@ -184,6 +184,7 @@ func (r *KeycloakRequiredActionReconciler) getKeycloakClientAndRealm(ctx context
 	if err != nil {
 		return nil, "", err
 	}
+	res.RecordIn(&ra.Status.Instance, &ra.Status.Realm)
 	return res.Client, res.RealmName, nil
 }
 

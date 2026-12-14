@@ -222,12 +222,13 @@ func (r *KeycloakProtocolMapperReconciler) getFromClient(ctx context.Context, ma
 	}
 
 	// Get realm from client
-	kc, realmName, err := r.getKeycloakClientAndRealmFromClient(ctx, kcClient)
+	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, kcClient.Namespace, kcClient.Spec.RealmRef, kcClient.Spec.ClusterRealmRef)
 	if err != nil {
 		return nil, "", "", "", err
 	}
+	res.RecordIn(&mapper.Status.Instance, &mapper.Status.Realm)
 
-	return kc, realmName, "client", kcClient.Status.ClientUUID, nil
+	return res.Client, res.RealmName, "client", kcClient.Status.ClientUUID, nil
 }
 
 func (r *KeycloakProtocolMapperReconciler) getFromClientScope(ctx context.Context, mapper *keycloakv1beta1.KeycloakProtocolMapper) (*keycloak.Client, string, string, string, error) {
@@ -252,28 +253,13 @@ func (r *KeycloakProtocolMapperReconciler) getFromClientScope(ctx context.Contex
 	}
 
 	// Get realm from scope
-	kc, realmName, err := r.getKeycloakClientAndRealmFromScope(ctx, scope)
+	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, scope.Namespace, scope.Spec.RealmRef, scope.Spec.ClusterRealmRef)
 	if err != nil {
 		return nil, "", "", "", err
 	}
+	res.RecordIn(&mapper.Status.Instance, &mapper.Status.Realm)
 
-	return kc, realmName, "clientScope", scopeID, nil
-}
-
-func (r *KeycloakProtocolMapperReconciler) getKeycloakClientAndRealmFromClient(ctx context.Context, kcClient *keycloakv1beta1.KeycloakClient) (*keycloak.Client, string, error) {
-	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, kcClient.Namespace, kcClient.Spec.RealmRef, kcClient.Spec.ClusterRealmRef)
-	if err != nil {
-		return nil, "", err
-	}
-	return res.Client, res.RealmName, nil
-}
-
-func (r *KeycloakProtocolMapperReconciler) getKeycloakClientAndRealmFromScope(ctx context.Context, scope *keycloakv1beta1.KeycloakClientScope) (*keycloak.Client, string, error) {
-	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, scope.Namespace, scope.Spec.RealmRef, scope.Spec.ClusterRealmRef)
-	if err != nil {
-		return nil, "", err
-	}
-	return res.Client, res.RealmName, nil
+	return res.Client, res.RealmName, "clientScope", scopeID, nil
 }
 
 func (r *KeycloakProtocolMapperReconciler) deleteMapper(ctx context.Context, mapper *keycloakv1beta1.KeycloakProtocolMapper) error {

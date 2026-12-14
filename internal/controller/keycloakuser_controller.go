@@ -231,6 +231,7 @@ func (r *KeycloakUserReconciler) getKeycloakClientAndRealm(ctx context.Context, 
 	if err != nil {
 		return nil, "", err
 	}
+	res.RecordIn(&user.Status.Instance, &user.Status.Realm)
 	return res.Client, res.RealmName, nil
 }
 
@@ -702,6 +703,7 @@ func (r *KeycloakUserReconciler) getKeycloakClientAndRealmFromClient(ctx context
 	if err != nil {
 		return nil, "", "", err
 	}
+	res.RecordIn(&user.Status.Instance, &user.Status.Realm)
 
 	return res.Client, res.RealmName, kcClient.Status.ClientUUID, nil
 }

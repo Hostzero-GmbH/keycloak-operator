@@ -74,9 +74,9 @@ status:
   resourcePath: "/admin/realms/my-realm/users/12345678-..."
   isServiceAccount: false
   instance:
-    instanceRef: my-keycloak
+    instanceRef: keycloak/my-keycloak   # <namespace>/<name>
   realm:
-    realmRef: my-realm
+    realmRef: keycloak/my-realm   # <namespace>/<name>
   conditions:
     - type: Ready
       status: "True"

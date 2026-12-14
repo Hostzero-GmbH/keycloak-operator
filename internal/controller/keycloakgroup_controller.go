@@ -284,6 +284,7 @@ func (r *KeycloakGroupReconciler) getKeycloakClientAndRealm(ctx context.Context,
 	if err != nil {
 		return nil, "", err
 	}
+	res.RecordIn(&group.Status.Instance, &group.Status.Realm)
 	return res.Client, res.RealmName, nil
 }
 

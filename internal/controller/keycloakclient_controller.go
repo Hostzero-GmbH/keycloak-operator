@@ -249,19 +249,8 @@ func (r *KeycloakClientReconciler) getKeycloakClientAndRealm(ctx context.Context
 		return nil, "", instanceRef, realmRef, err
 	}
 
-	// Surface the resolved instance reference in status.
-	switch {
-	case res.ClusterRealm != nil && res.ClusterRealm.Spec.ClusterInstanceRef != nil:
-		instanceRef.ClusterInstanceRef = res.ClusterRealm.Spec.ClusterInstanceRef.Name
-	case res.ClusterRealm != nil && res.ClusterRealm.Spec.InstanceRef != nil:
-		instanceRef.InstanceRef = fmt.Sprintf("%s/%s", res.ClusterRealm.Spec.InstanceRef.Namespace, res.ClusterRealm.Spec.InstanceRef.Name)
-	case res.Realm != nil && res.Realm.Spec.ClusterInstanceRef != nil:
-		instanceRef.ClusterInstanceRef = res.Realm.Spec.ClusterInstanceRef.Name
-	case res.Realm != nil && res.Realm.Spec.InstanceRef != nil:
-		instanceRef.InstanceRef = fmt.Sprintf("%s/%s", res.Realm.Namespace, res.Realm.Spec.InstanceRef.Name)
-	}
-
-	return res.Client, res.RealmName, instanceRef, realmRef, nil
+	// Surface the resolved references in status.
+	return res.Client, res.RealmName, res.StatusInstance(), res.StatusRealm(), nil
 }
 
 // ensureClientSecret reads or creates the client secret.

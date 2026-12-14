@@ -43,7 +43,7 @@ status:
   message: "Realm synchronized successfully"
   resourcePath: "/admin/realms/my-realm"
   instance:
-    instanceRef: my-keycloak
+    instanceRef: keycloak/my-keycloak   # <namespace>/<name>
   conditions:
     - type: Ready
       status: "True"

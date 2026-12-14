@@ -111,6 +111,8 @@ func TestKeycloakClientScopeReconcile_SkipsUnchangedPut(t *testing.T) {
 	got := &keycloakv1beta1.KeycloakClientScope{}
 	require.NoError(t, h.client.Get(context.Background(), client.ObjectKeyFromObject(scope), got))
 	require.True(t, got.Status.Ready)
+	require.Equal(t, &keycloakv1beta1.RealmRef{RealmRef: "kc/realm"}, got.Status.Realm, "status reports the resolved realm")
+	require.Equal(t, &keycloakv1beta1.InstanceRef{InstanceRef: "kc/kci"}, got.Status.Instance, "status reports the realm's instance")
 }
 
 func TestKeycloakClientScopeReconcile_PutsOnChange(t *testing.T) {

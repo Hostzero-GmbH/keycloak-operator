@@ -65,9 +65,9 @@ status:
   message: "Component synchronized successfully"
   resourcePath: "/admin/realms/my-realm/components/12345678-..."
   instance:
-    instanceRef: my-keycloak
+    instanceRef: keycloak/my-keycloak   # <namespace>/<name>
   realm:
-    realmRef: my-realm
+    realmRef: keycloak/my-realm   # <namespace>/<name>
   conditions:
     - type: Ready
       status: "True"
