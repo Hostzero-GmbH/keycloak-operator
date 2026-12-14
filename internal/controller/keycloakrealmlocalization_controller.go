@@ -3,8 +3,8 @@ package controller
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -102,10 +102,10 @@ func (r *KeycloakRealmLocalizationReconciler) Reconcile(ctx context.Context, req
 	case len(upsert) == 0 && len(remove) == 0:
 		log.V(1).Info("realm localization already in sync, skipping update", "locale", locale, "realm", realmName)
 	case len(unremovableKeys(remove)) > 0:
-		// Keys are only placed in the URL to remove them. A key that is not a
-		// plain path segment (a "/", a ".." segment) may be decoded or
-		// normalized by Keycloak's HTTP layer before routing, so its DELETE
-		// could hit another path. Write nothing and ask for a decision.
+		// Keys are only placed in the URL to remove them. A key that would
+		// change the path's shape (a "/", a dot segment, an empty key) could
+		// make the DELETE hit another path. Write nothing and ask for a
+		// decision.
 		keys := unremovableKeys(remove)
 		RecordError(controllerName, "unremovable_key")
 		return r.updateStatus(ctx, rl, false, "UnremovableKey", fmt.Sprintf(
@@ -131,17 +131,24 @@ func (r *KeycloakRealmLocalizationReconciler) Reconcile(ctx context.Context, req
 	return r.updateStatus(ctx, rl, true, "Ready", "Realm localization synchronized", locale)
 }
 
-// pathSafeLocalizationKey matches keys that pass through a URL path segment
-// unchanged: RFC 3986 unreserved characters only.
-var pathSafeLocalizationKey = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
-
 // unremovableKeys returns the keys to remove that cannot be deleted safely
 // through DELETE /localization/{locale}/{key}. Keys are only ever placed in
 // the URL for removal; creating and changing them sends them in the body.
+//
+// Every other key is percent-encoded into one path segment, which Keycloak
+// decodes back to the key (the e2e suite checks this against each supported
+// version). The exceptions change the shape of the path:
+//   - an empty key yields the locale's own URL, whose DELETE removes every
+//     override of the locale;
+//   - "." and ".." are dot segments that clients, proxies and servers resolve
+//     before routing;
+//   - an encoded "/" is rejected or decoded by many reverse proxies, so
+//     whether the request reaches Keycloak intact depends on what sits in
+//     front of it.
 func unremovableKeys(remove []string) []string {
 	var keys []string
 	for _, key := range remove {
-		if key == "." || key == ".." || !pathSafeLocalizationKey.MatchString(key) {
+		if key == "" || key == "." || key == ".." || strings.Contains(key, "/") {
 			keys = append(keys, key)
 		}
 	}

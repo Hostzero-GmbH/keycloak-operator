@@ -75,10 +75,9 @@ func TestUnremovableKeys(t *testing.T) {
 		{name: "slash", remove: []string{"ok", "a/b"}, want: []string{"a/b"}},
 		{name: "dot segment", remove: []string{".."}, want: []string{".."}},
 		{name: "single dot", remove: []string{"."}, want: []string{"."}},
-		{name: "percent", remove: []string{"100%"}, want: []string{"100%"}},
-		{name: "space", remove: []string{"two words"}, want: []string{"two words"}},
-		{name: "question mark", remove: []string{"why?"}, want: []string{"why?"}},
-		{name: "non-ASCII", remove: []string{"größe"}, want: []string{"größe"}},
+		{name: "slash only", remove: []string{"/"}, want: []string{"/"}},
+		{name: "dots inside a longer key", remove: []string{"...", "a..b", ".hidden"}, want: nil},
+		{name: "characters that are percent-encoded", remove: []string{"100%", "two words", "why?", "a#b", "a;b", "a:b", "a+b", "${x}", `a\b`, "größe"}, want: nil},
 		{name: "empty key", remove: []string{""}, want: []string{""}},
 	}
 	for _, tt := range tests {

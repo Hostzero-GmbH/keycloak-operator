@@ -80,8 +80,50 @@ func TestKeycloakRealmLocalizationE2E(t *testing.T) {
 		requireLocalizationTexts(t, kc, realmName, "fr", map[string]string{"keep": "nouveau"})
 	})
 
-	// A key that is not a plain path segment cannot be deleted safely through
-	// /localization/{locale}/{key}; the controller writes nothing and reports it.
+	// Removing a key puts it in the URL, percent-encoded. Each key here needs
+	// encoding or is decoded specially by some HTTP stacks; Keycloak must
+	// delete exactly that key and nothing else. The suite runs once per
+	// supported Keycloak version, so this pins the behaviour for each of them.
+	t.Run("RemovesKeysThatNeedEncoding", func(t *testing.T) {
+		oddKeys := []string{
+			"two words", "a;b", "a;b=c", "100%", "a%2Fb", "why?", "a#b", "a:b",
+			"a+b", "a&b=c", "${placeholder}", `a\b`, "größe", "日本語", "...", "a..b",
+		}
+		// Neighbours that a truncated or wrongly decoded key would hit instead.
+		kept := map[string]string{
+			"keep": "bleibt", "two": "2", "a": "a", "a b": "space", "100": "hundred",
+			"why": "why", "placeholder": "p", "a/b": "slash",
+		}
+		texts := map[string]string{}
+		for key, text := range kept {
+			texts[key] = text
+		}
+		for _, key := range oddKeys {
+			texts[key] = "x"
+		}
+
+		rl := newRealmLocalization(realmName, "it", texts)
+		require.NoError(t, k8sClient.Create(ctx, rl))
+		t.Cleanup(func() { _ = k8sClient.Delete(ctx, rl) })
+		t.Cleanup(func() { _ = kc.DeleteRealmLocalizationTexts(ctx, realmName, "it") })
+
+		ready := waitForRealmLocalizationReady(t, rl.Name, rl.Namespace)
+		requireLocalizationTexts(t, kc, realmName, "it", texts)
+
+		// Remove one key per reconcile, so a failure names the key.
+		for _, key := range oddKeys {
+			delete(texts, key)
+			ready.Spec.Texts = texts
+			require.NoError(t, k8sClient.Update(ctx, ready), "key %q", key)
+			ready = waitForRealmLocalizationReady(t, rl.Name, rl.Namespace)
+			requireLocalizationTexts(t, kc, realmName, "it", texts)
+		}
+		requireLocalizationTexts(t, kc, realmName, "it", kept)
+	})
+
+	// A key with a "/" is not removed through /localization/{locale}/{key}:
+	// whether its encoded form reaches Keycloak intact depends on what sits in
+	// front of it. The controller writes nothing and reports it.
 	t.Run("UnremovableKeyIsReported", func(t *testing.T) {
 		rl := newRealmLocalization(realmName, "pl", map[string]string{
 			"a/b":  "ukośnik",
