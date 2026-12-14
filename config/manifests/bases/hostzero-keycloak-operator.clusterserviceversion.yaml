@@ -97,6 +97,12 @@ spec:
       kind: KeycloakRealm
       name: keycloakrealms.keycloak.hostzero.com
       version: v1beta1
+    - description: KeycloakRealmLocalization manages the realm overrides (localization
+        texts) of one locale within a Keycloak realm
+      displayName: Keycloak Realm Localization
+      kind: KeycloakRealmLocalization
+      name: keycloakrealmlocalizations.keycloak.hostzero.com
+      version: v1beta1
     - description: KeycloakRequiredAction manages a required action provider within
         a Keycloak realm
       displayName: Keycloak Required Action
@@ -155,6 +161,7 @@ spec:
     ### Connection Resources
     * **KeycloakInstance / ClusterKeycloakInstance**: Define connections to Keycloak servers
     * **KeycloakRealm / ClusterKeycloakRealm**: Manage realm configurations
+    * **KeycloakRealmLocalization**: Manage a realm's localization overrides, one locale per resource
 
     ### Authentication & Authorization
     * **KeycloakAuthenticationFlow**: Configure authentication flows and executions

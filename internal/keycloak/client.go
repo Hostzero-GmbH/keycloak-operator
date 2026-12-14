@@ -1709,6 +1709,54 @@ func (c *Client) DeleteRequiredAction(ctx context.Context, realmName, alias stri
 }
 
 // ============================================================================
+// Realm Localization Operations
+// ============================================================================
+
+func realmLocalizationPath(realmName string) string {
+	return "/admin/realms/" + url.PathEscape(realmName) + "/localization"
+}
+
+// GetRealmLocalizationLocales lists the locales that have realm overrides
+func (c *Client) GetRealmLocalizationLocales(ctx context.Context, realmName string) ([]string, error) {
+	var locales []string
+	if err := c.Get(ctx, realmLocalizationPath(realmName), &locales); err != nil {
+		return nil, err
+	}
+	return locales, nil
+}
+
+// GetRealmLocalizationTexts returns the realm overrides of one locale. A locale
+// without overrides yields an empty map, not an error.
+func (c *Client) GetRealmLocalizationTexts(ctx context.Context, realmName, locale string) (map[string]string, error) {
+	texts := map[string]string{}
+	if err := c.Get(ctx, realmLocalizationPath(realmName)+"/"+url.PathEscape(locale), &texts); err != nil {
+		return nil, err
+	}
+	return texts, nil
+}
+
+// UpdateRealmLocalizationTexts creates or updates the given realm overrides of
+// one locale in a single request. Keys not in texts are left unchanged.
+func (c *Client) UpdateRealmLocalizationTexts(ctx context.Context, realmName, locale string, texts map[string]string) error {
+	cfg := DefaultRetryConfig()
+	return WithRetryVoid(ctx, cfg, "UpdateRealmLocalizationTexts", func() error {
+		return c.Post(ctx, realmLocalizationPath(realmName)+"/"+url.PathEscape(locale), texts, nil)
+	})
+}
+
+// DeleteRealmLocalizationText deletes one realm override. Keycloak answers 404
+// when the key does not exist; check with IsNotFound.
+func (c *Client) DeleteRealmLocalizationText(ctx context.Context, realmName, locale, key string) error {
+	return c.Delete(ctx, realmLocalizationPath(realmName)+"/"+url.PathEscape(locale)+"/"+url.PathEscape(key))
+}
+
+// DeleteRealmLocalizationTexts deletes all realm overrides of one locale.
+// Keycloak answers 404 when the locale has none; check with IsNotFound.
+func (c *Client) DeleteRealmLocalizationTexts(ctx context.Context, realmName, locale string) error {
+	return c.Delete(ctx, realmLocalizationPath(realmName)+"/"+url.PathEscape(locale))
+}
+
+// ============================================================================
 // Authentication Flow Operations
 // ============================================================================
 

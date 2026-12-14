@@ -16,6 +16,7 @@ const (
 	ResourceTypeComponents              = "components"
 	ResourceTypeProtocolMappers         = "protocol-mappers"
 	ResourceTypeOrganizations           = "organizations"
+	ResourceTypeLocalizations           = "localizations"
 )
 
 // Default Keycloak built-in clients to skip

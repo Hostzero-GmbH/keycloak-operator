@@ -41,6 +41,7 @@ var expectations = []crdExpectation{
 	{file: "keycloak.hostzero.com_keycloakidentityprovidermappers.yaml", specField: "name", columnJSONPath: ".status.mapperName"},
 	{file: "keycloak.hostzero.com_keycloakprotocolmappers.yaml", specField: "name", columnJSONPath: ".status.mapperName"},
 	{file: "keycloak.hostzero.com_keycloakrequiredactions.yaml", specField: "alias", columnJSONPath: ".status.alias"},
+	{file: "keycloak.hostzero.com_keycloakrealmlocalizations.yaml", specField: "locale", columnJSONPath: ".status.locale"},
 	{file: "keycloak.hostzero.com_keycloakcomponents.yaml", specField: "name", columnJSONPath: ".status.componentName"},
 }
 
@@ -212,6 +213,10 @@ var refContracts = []refContract{
 		file:      "keycloak.hostzero.com_keycloakrequiredactions.yaml",
 		exclusive: []string{"realmRef", "clusterRealmRef"},
 		data:      []string{"configSecretRef"},
+	},
+	{
+		file:      "keycloak.hostzero.com_keycloakrealmlocalizations.yaml",
+		exclusive: []string{"realmRef", "clusterRealmRef"},
 	},
 
 	// Kinds whose parent can imply the realm, so the parent ref replaces the realm

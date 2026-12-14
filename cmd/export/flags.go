@@ -132,7 +132,7 @@ Filtering Options:
 
 Resource types: realm, clients, client-scopes, users, groups, roles, 
                 role-mappings, identity-providers, components, 
-                protocol-mappers, organizations
+                protocol-mappers, organizations, localizations
 
 Examples:
 

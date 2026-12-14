@@ -70,6 +70,10 @@ type fakeKeycloak struct {
 
 	// orgIdentityProviderCalls counts those requests per organization ID.
 	orgIdentityProviderCalls map[string]int
+
+	// localizations maps a locale to the body of GET /localization/{locale};
+	// GET /localization lists its keys in sorted order, as Keycloak does.
+	localizations map[string]map[string]string
 }
 
 func newFakeKeycloak(t *testing.T) *fakeKeycloak {
@@ -83,6 +87,7 @@ func newFakeKeycloak(t *testing.T) *fakeKeycloak {
 		userGroups:               map[string][]json.RawMessage{},
 		orgIdentityProviders:     map[string][]json.RawMessage{},
 		orgIdentityProviderCalls: map[string]int{},
+		localizations:            map[string]map[string]string{},
 	}
 }
 
@@ -175,6 +180,24 @@ func (f *fakeKeycloak) handler() http.Handler {
 		}
 		f.orgIdentityProviderCalls[id]++
 		writeJSON(w, idps)
+	})
+
+	mux.HandleFunc("/admin/realms/test/localization", func(w http.ResponseWriter, _ *http.Request) {
+		locales := make([]string, 0, len(f.localizations))
+		for locale := range f.localizations {
+			locales = append(locales, locale)
+		}
+		sort.Strings(locales)
+		writeJSON(w, locales)
+	})
+
+	mux.HandleFunc("/admin/realms/test/localization/", func(w http.ResponseWriter, r *http.Request) {
+		locale := strings.TrimPrefix(r.URL.Path, "/admin/realms/test/localization/")
+		texts := f.localizations[locale]
+		if texts == nil {
+			texts = map[string]string{}
+		}
+		writeJSON(w, texts)
 	})
 
 	mux.HandleFunc("/admin/realms/test/clients", func(w http.ResponseWriter, _ *http.Request) {
@@ -826,4 +849,86 @@ func TestExportRoles_CompositeMembers(t *testing.T) {
 	var gotClient composites
 	require.NoError(t, json.Unmarshal(super["composites"], &gotClient))
 	require.Equal(t, composites{Client: map[string][]string{"app": {"app-admin"}}}, gotClient)
+}
+
+// TestExportRealmLocalizations verifies that each locale with realm overrides
+// becomes one KeycloakRealmLocalization named after the realm reference and the
+// locale, and that a locale listed without texts is left out.
+func TestExportRealmLocalizations(t *testing.T) {
+	fake := newFakeKeycloak(t)
+	fake.localizations["de"] = map[string]string{"birthdate": "Geburtsdatum", "loginTitle": "Willkommen"}
+	fake.localizations["pt-BR"] = map[string]string{"birthdate": "Data de nascimento"}
+	fake.localizations["fr"] = map[string]string{}
+
+	exp, _ := newTestExporterWithOptions(t, fake, ExporterOptions{
+		Realm:           "test",
+		TargetNamespace: "keycloak",
+		RealmRef:        "my-realm",
+	})
+	resources, err := exp.exportRealmLocalizations(context.Background())
+	require.NoError(t, err)
+	require.Len(t, resources, 2, "the locale without texts must not be exported")
+
+	byName := map[string]*keycloakv1beta1.KeycloakRealmLocalization{}
+	for _, r := range resources {
+		require.Equal(t, "KeycloakRealmLocalization", r.Kind)
+		obj, ok := r.Object.(*keycloakv1beta1.KeycloakRealmLocalization)
+		require.True(t, ok, "expected *KeycloakRealmLocalization, got %T", r.Object)
+		require.Equal(t, r.Name, obj.Name)
+		byName[obj.Name] = obj
+	}
+
+	de := byName["my-realm-de"]
+	require.NotNil(t, de, "expected my-realm-de, got %v", byName)
+	require.Equal(t, "keycloak", de.Namespace)
+	require.Equal(t, "de", *de.Spec.Locale)
+	require.Equal(t, "my-realm", de.Spec.RealmRef.Name)
+	require.Nil(t, de.Spec.ClusterRealmRef)
+	require.Equal(t, fake.localizations["de"], de.Spec.Texts)
+
+	ptBR := byName["my-realm-pt-br"]
+	require.NotNil(t, ptBR, "expected my-realm-pt-br, got %v", byName)
+	require.Equal(t, "pt-BR", *ptBR.Spec.Locale, "the locale keeps its case; only the object name is sanitized")
+}
+
+// Locales whose sanitized names collide get a suffix instead of one silently
+// replacing the other, and a locale the CRD would reject is not exported.
+func TestExportRealmLocalizations_CollisionsAndInvalidLocales(t *testing.T) {
+	fake := newFakeKeycloak(t)
+	fake.localizations["pt-BR"] = map[string]string{"a": "hífen"}
+	fake.localizations["pt_BR"] = map[string]string{"a": "sublinhado"}
+	fake.localizations["de"] = map[string]string{"a": "b"}
+	fake.localizations["de.formal"] = map[string]string{"a": "Sie"}
+
+	exp, _ := newTestExporterWithOptions(t, fake, ExporterOptions{
+		Realm:           "test",
+		TargetNamespace: "keycloak",
+		RealmRef:        "my-realm",
+	})
+	resources, err := exp.exportRealmLocalizations(context.Background())
+	require.NoError(t, err)
+
+	byLocale := map[string]string{}
+	names := map[string]bool{}
+	for _, r := range resources {
+		obj := r.Object.(*keycloakv1beta1.KeycloakRealmLocalization)
+		byLocale[*obj.Spec.Locale] = obj.Name
+		require.False(t, names[obj.Name], "duplicate resource name %s", obj.Name)
+		names[obj.Name] = true
+		require.LessOrEqual(t, len(obj.Name), 63)
+	}
+
+	require.NotContains(t, byLocale, "de.formal", "a locale the CRD rejects must not be exported")
+	require.Equal(t, "my-realm-de", byLocale["de"], "a locale without a collision keeps the plain name")
+	require.Len(t, byLocale, 3)
+	for _, locale := range []string{"pt-BR", "pt_BR"} {
+		require.Regexp(t, `^my-realm-pt-br-[0-9a-f]{8}$`, byLocale[locale], "colliding locale %s", locale)
+	}
+}
+
+func TestRealmLocalizationNameStaysWithinLimit(t *testing.T) {
+	long := strings.Repeat("r", 70)
+	name := realmLocalizationName(long, "de", true)
+	require.LessOrEqual(t, len(name), 63)
+	require.Regexp(t, `-[0-9a-f]{8}$`, name)
 }

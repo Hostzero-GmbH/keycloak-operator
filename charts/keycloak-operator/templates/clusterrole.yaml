@@ -22,6 +22,7 @@ rules:
       - keycloakinstances
       - keycloakorganizations
       - keycloakprotocolmappers
+      - keycloakrealmlocalizations
       - keycloakrealms
       - keycloakrequiredactions
       - keycloakroles
@@ -52,6 +53,7 @@ rules:
       - keycloakinstances/status
       - keycloakorganizations/status
       - keycloakprotocolmappers/status
+      - keycloakrealmlocalizations/status
       - keycloakrealms/status
       - keycloakrequiredactions/status
       - keycloakroles/status
@@ -78,6 +80,7 @@ rules:
       - keycloakinstances/finalizers
       - keycloakorganizations/finalizers
       - keycloakprotocolmappers/finalizers
+      - keycloakrealmlocalizations/finalizers
       - keycloakrealms/finalizers
       - keycloakrequiredactions/finalizers
       - keycloakroles/finalizers

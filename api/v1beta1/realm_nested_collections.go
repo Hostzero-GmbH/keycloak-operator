@@ -11,6 +11,10 @@ import "sort"
 // part of the realm: the controller rejects them in spec.definition, and the
 // exporter strips them from an exported realm (older Keycloak versions, before
 // 26, still inlined identityProviders and identityProviderMappers on GET).
+//
+// localizationTexts (the realm overrides, keyed by locale) is not documented as
+// nested information, but behaves the same way: imported at creation, absent
+// from GET, ignored by PUT (#202).
 var RealmNestedCollections = map[string]string{
 	"authenticationFlows":     "KeycloakAuthenticationFlow",
 	"clientScopes":            "KeycloakClientScope",
@@ -19,6 +23,7 @@ var RealmNestedCollections = map[string]string{
 	"groups":                  "KeycloakGroup",
 	"identityProviderMappers": "KeycloakIdentityProviderMapper",
 	"identityProviders":       "KeycloakIdentityProvider",
+	"localizationTexts":       "KeycloakRealmLocalization",
 	"organizations":           "KeycloakOrganization",
 	"requiredActions":         "KeycloakRequiredAction",
 	"roles":                   "KeycloakRole",

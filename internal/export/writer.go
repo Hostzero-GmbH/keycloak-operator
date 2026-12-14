@@ -153,6 +153,8 @@ func kindToDirectory(kind string) string {
 		return "identity-provider-mappers"
 	case "ProtocolMapper":
 		return "protocol-mappers"
+	case "RealmLocalization":
+		return "realm-localizations"
 	case "RoleMapping":
 		return "role-mappings"
 	}
