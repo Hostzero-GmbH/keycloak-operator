@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"testing"
 	"time"
@@ -766,9 +767,7 @@ func TestKeycloakClientE2E(t *testing.T) {
 			"name": "Custom Scopes Client",
 			"enabled": true,
 			"publicClient": true,
-			"standardFlowEnabled": true,
-			"defaultClientScopes": ["profile"],
-			"optionalClientScopes": ["phone"]
+			"standardFlowEnabled": true
 		}`)
 		kcClient := &keycloakv1beta1.KeycloakClient{
 			ObjectMeta: metav1.ObjectMeta{
@@ -776,9 +775,11 @@ func TestKeycloakClientE2E(t *testing.T) {
 				Namespace: testNamespace,
 			},
 			Spec: keycloakv1beta1.KeycloakClientSpec{
-				RealmRef:   &keycloakv1beta1.ResourceRef{Name: realmName},
-				ClientId:   strPtr(clientName),
-				Definition: &clientDef,
+				RealmRef:             &keycloakv1beta1.ResourceRef{Name: realmName},
+				ClientId:             strPtr(clientName),
+				Definition:           &clientDef,
+				DefaultClientScopes:  &[]string{"profile"},
+				OptionalClientScopes: &[]string{"phone"},
 			},
 		}
 		require.NoError(t, k8sClient.Create(ctx, kcClient))
@@ -822,6 +823,86 @@ func TestKeycloakClientE2E(t *testing.T) {
 		t.Logf("Client %s has correct scopes: default=%v, optional=%v", clientName, defaultNames, optionalNames)
 	})
 
+	// The scope keys inside spec.definition are deprecated but keep working
+	// when the spec fields are not set, so manifests written before the spec
+	// fields existed reconcile unchanged.
+	t.Run("ClientWithScopesInDefinition", func(t *testing.T) {
+		skipIfNoKeycloakAccess(t)
+
+		clientName := fmt.Sprintf("definition-scopes-client-%d", time.Now().UnixNano())
+		clientDef := rawJSON(`{
+			"enabled": true,
+			"publicClient": true,
+			"defaultClientScopes": ["profile"],
+			"optionalClientScopes": ["phone"]
+		}`)
+		kcClient := &keycloakv1beta1.KeycloakClient{
+			ObjectMeta: metav1.ObjectMeta{Name: clientName, Namespace: testNamespace},
+			Spec: keycloakv1beta1.KeycloakClientSpec{
+				RealmRef:   &keycloakv1beta1.ResourceRef{Name: realmName},
+				ClientId:   strPtr(clientName),
+				Definition: &clientDef,
+			},
+		}
+		require.NoError(t, k8sClient.Create(ctx, kcClient))
+		t.Cleanup(func() { k8sClient.Delete(ctx, kcClient) })
+
+		ready := waitForClientStatus(t, kcClient, "Ready")
+		kc := getInternalKeycloakClient(t)
+		requireClientScopes(t, kc, realmName, ready.Status.ClientUUID, []string{"profile"}, []string{"phone"})
+
+		// Migrating: the spec field takes over. The definition key may stay
+		// while it names the same scopes, in any order.
+		clientDef = rawJSON(`{
+			"enabled": true,
+			"publicClient": true,
+			"defaultClientScopes": ["profile", "email"],
+			"optionalClientScopes": ["phone"]
+		}`)
+		ready.Spec.Definition = &clientDef
+		ready.Spec.DefaultClientScopes = &[]string{"email", "profile"}
+		require.NoError(t, k8sClient.Update(ctx, ready))
+		requireClientScopes(t, kc, realmName, ready.Status.ClientUUID, []string{"email", "profile"}, []string{"phone"})
+	})
+
+	// A spec field and a definition key that name different scopes leave no
+	// single answer; the client reports the conflict and nothing is written.
+	t.Run("ClientWithConflictingScopes", func(t *testing.T) {
+		skipIfNoKeycloakAccess(t)
+
+		clientName := fmt.Sprintf("conflicting-scopes-client-%d", time.Now().UnixNano())
+		clientDef := rawJSON(`{
+			"enabled": true,
+			"publicClient": true,
+			"defaultClientScopes": ["profile"]
+		}`)
+		kcClient := &keycloakv1beta1.KeycloakClient{
+			ObjectMeta: metav1.ObjectMeta{Name: clientName, Namespace: testNamespace},
+			Spec: keycloakv1beta1.KeycloakClientSpec{
+				RealmRef:            &keycloakv1beta1.ResourceRef{Name: realmName},
+				ClientId:            strPtr(clientName),
+				Definition:          &clientDef,
+				DefaultClientScopes: &[]string{"email"},
+			},
+		}
+		require.NoError(t, k8sClient.Create(ctx, kcClient))
+		t.Cleanup(func() { k8sClient.Delete(ctx, kcClient) })
+
+		conflicting := waitForClientStatus(t, kcClient, "ConflictingClientScopes")
+		require.False(t, conflicting.Status.Ready)
+		require.Contains(t, conflicting.Status.Message, "spec.defaultClientScopes")
+
+		// Removing the key from the definition resolves it.
+		clientDef = rawJSON(`{"enabled": true, "publicClient": true}`)
+		conflicting.Spec.Definition = &clientDef
+		require.NoError(t, k8sClient.Update(ctx, conflicting))
+		ready := waitForClientStatus(t, kcClient, "Ready")
+		kc := getInternalKeycloakClient(t)
+		defaultScopes, err := kc.GetClientDefaultScopes(ctx, realmName, ready.Status.ClientUUID)
+		require.NoError(t, err)
+		require.Equal(t, []string{"email"}, scopeNames(defaultScopes))
+	})
+
 	t.Run("ClientWithEmptyScopes", func(t *testing.T) {
 		skipIfNoKeycloakAccess(t)
 
@@ -829,9 +910,7 @@ func TestKeycloakClientE2E(t *testing.T) {
 		clientDef := rawJSON(`{
 			"name": "Empty Scopes Client",
 			"enabled": true,
-			"publicClient": true,
-			"defaultClientScopes": [],
-			"optionalClientScopes": []
+			"publicClient": true
 		}`)
 		kcClient := &keycloakv1beta1.KeycloakClient{
 			ObjectMeta: metav1.ObjectMeta{
@@ -839,9 +918,11 @@ func TestKeycloakClientE2E(t *testing.T) {
 				Namespace: testNamespace,
 			},
 			Spec: keycloakv1beta1.KeycloakClientSpec{
-				RealmRef:   &keycloakv1beta1.ResourceRef{Name: realmName},
-				ClientId:   strPtr(clientName),
-				Definition: &clientDef,
+				RealmRef:             &keycloakv1beta1.ResourceRef{Name: realmName},
+				ClientId:             strPtr(clientName),
+				Definition:           &clientDef,
+				DefaultClientScopes:  &[]string{},
+				OptionalClientScopes: &[]string{},
 			},
 		}
 		require.NoError(t, k8sClient.Create(ctx, kcClient))
@@ -1125,4 +1206,43 @@ func scopeNames(scopes []keycloak.ClientScopeRepresentation) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// waitForClientStatus waits until the client reports the given status for its
+// current generation and returns it.
+func waitForClientStatus(t *testing.T, kcClient *keycloakv1beta1.KeycloakClient, status string) *keycloakv1beta1.KeycloakClient {
+	t.Helper()
+	updated := &keycloakv1beta1.KeycloakClient{}
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: kcClient.Name, Namespace: kcClient.Namespace}, updated); err != nil {
+			return false, nil
+		}
+		if updated.Status.Status != status {
+			return false, nil
+		}
+		// A Ready status only counts once it covers the latest spec.
+		return status != "Ready" || updated.Status.ObservedGeneration == updated.Generation, nil
+	})
+	require.NoError(t, err, "KeycloakClient %s did not reach status %s (is %q: %s)", kcClient.Name, status, updated.Status.Status, updated.Status.Message)
+	return updated
+}
+
+// requireClientScopes polls Keycloak until the client's default and optional
+// scope assignments are exactly the given names (sorted).
+func requireClientScopes(t *testing.T, kc *keycloak.Client, realmName, clientUUID string, wantDefault, wantOptional []string) {
+	t.Helper()
+	var gotDefault, gotOptional []string
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		defaultScopes, err := kc.GetClientDefaultScopes(ctx, realmName, clientUUID)
+		if err != nil {
+			return false, nil
+		}
+		optionalScopes, err := kc.GetClientOptionalScopes(ctx, realmName, clientUUID)
+		if err != nil {
+			return false, nil
+		}
+		gotDefault, gotOptional = scopeNames(defaultScopes), scopeNames(optionalScopes)
+		return reflect.DeepEqual(gotDefault, wantDefault) && reflect.DeepEqual(gotOptional, wantOptional), nil
+	})
+	require.NoError(t, err, "client scopes: default %v (want %v), optional %v (want %v)", gotDefault, wantDefault, gotOptional, wantOptional)
 }

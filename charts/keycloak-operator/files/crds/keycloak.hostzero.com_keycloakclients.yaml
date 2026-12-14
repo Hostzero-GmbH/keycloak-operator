@@ -108,12 +108,32 @@ spec:
                 required:
                 - name
                 type: object
+              defaultClientScopes:
+                description: |-
+                  DefaultClientScopes is the authoritative set of default client scope
+                  names for this client, applied through Keycloak's scope-assignment
+                  endpoints. When omitted, default scopes are not managed; an empty list
+                  removes all of them. It replaces the deprecated defaultClientScopes key
+                  in spec.definition, which keeps working in v1beta1 when this field is
+                  not set. Setting both with different scopes is an error.
+                items:
+                  type: string
+                type: array
               definition:
                 description: |-
                   Definition contains the Keycloak ClientRepresentation. Set the client ID
-                  via spec.clientId.
+                  via spec.clientId and the client scope assignments via
+                  spec.defaultClientScopes and spec.optionalClientScopes.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
+              optionalClientScopes:
+                description: |-
+                  OptionalClientScopes is the authoritative set of optional client scope
+                  names for this client. It behaves as DefaultClientScopes and replaces
+                  the deprecated optionalClientScopes key in spec.definition.
+                items:
+                  type: string
+                type: array
               realmRef:
                 description: |-
                   RealmRef is a reference to a KeycloakRealm

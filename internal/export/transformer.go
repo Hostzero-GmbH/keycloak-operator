@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"sort"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -134,8 +135,10 @@ func (t *Transformer) TransformClient(raw json.RawMessage, clientID string) (Exp
 		return ExportedResource{}, err
 	}
 
-	// Remove server-managed fields, secrets, and protocolMappers (own CRD).
-	definition := removeServerFields(raw, "id", "secret", "registrationAccessToken", "protocolMappers")
+	// Remove server-managed fields, secrets, protocolMappers (own CRD) and the
+	// scope assignments, which have typed spec fields.
+	definition := removeServerFields(raw, "id", "secret", "registrationAccessToken", "protocolMappers",
+		"defaultClientScopes", "optionalClientScopes")
 
 	client := &keycloakv1beta1.KeycloakClient{
 		TypeMeta: metav1.TypeMeta{
@@ -150,8 +153,10 @@ func (t *Transformer) TransformClient(raw json.RawMessage, clientID string) (Exp
 			RealmRef: &keycloakv1beta1.ResourceRef{
 				Name: t.opts.RealmRef,
 			},
-			ClientId:   strPtr(clientID),
-			Definition: &runtime.RawExtension{Raw: definition},
+			ClientId:             strPtr(clientID),
+			Definition:           &runtime.RawExtension{Raw: definition},
+			DefaultClientScopes:  clientScopeNames(raw, "defaultClientScopes"),
+			OptionalClientScopes: clientScopeNames(raw, "optionalClientScopes"),
 		},
 	}
 
@@ -691,6 +696,27 @@ func sanitizeName(name string) string {
 	}
 
 	return name
+}
+
+// clientScopeNames returns the scope names under key in a client
+// representation, sorted so that repeated exports produce the same manifest
+// (Keycloak returns them in no fixed order). It returns nil when the
+// representation has no such list, which leaves the spec field unset.
+func clientScopeNames(raw json.RawMessage, key string) *[]string {
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil
+	}
+	value, ok := data[key]
+	if !ok || string(value) == "null" {
+		return nil
+	}
+	names := []string{}
+	if err := json.Unmarshal(value, &names); err != nil {
+		return nil
+	}
+	sort.Strings(names)
+	return &names
 }
 
 // removeServerFields removes specified fields from JSON
