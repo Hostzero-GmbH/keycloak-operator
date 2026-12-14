@@ -205,12 +205,13 @@ func (r *KeycloakIdentityProviderMapperReconciler) getKeycloakClientAndParent(ct
 		return nil, "", "", fmt.Errorf("KeycloakIdentityProvider %s has no resolved alias yet", idpKey)
 	}
 
-	kc, realmName, err := GetKeycloakClientAndRealmForIDP(ctx, r.Client, r.ClientManager, idp)
+	res, err := ResolveRealmForIDP(ctx, r.Client, r.ClientManager, idp)
 	if err != nil {
 		return nil, "", "", err
 	}
+	res.RecordIn(&mapper.Status.Instance, &mapper.Status.Realm)
 
-	return kc, realmName, alias, nil
+	return res.Client, res.RealmName, alias, nil
 }
 
 // identityProviderAlias returns the Keycloak alias of the parent

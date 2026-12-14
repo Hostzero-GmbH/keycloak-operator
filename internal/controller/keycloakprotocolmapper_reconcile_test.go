@@ -248,4 +248,10 @@ func TestKeycloakProtocolMapperReconcile_ClientParent(t *testing.T) {
 	h.reconcile(t, r, mapper.Name)
 	h.reconcile(t, r, mapper.Name)
 	require.Equal(t, 1, fakeKC.puts, "a changed config value is written once")
+
+	// The mapper names no realm itself; status reports the one of its client.
+	got := &keycloakv1beta1.KeycloakProtocolMapper{}
+	require.NoError(t, h.client.Get(context.Background(), client.ObjectKeyFromObject(mapper), got))
+	require.Equal(t, &keycloakv1beta1.RealmRef{RealmRef: "kc/realm"}, got.Status.Realm)
+	require.Equal(t, &keycloakv1beta1.InstanceRef{InstanceRef: "kc/kci"}, got.Status.Instance)
 }

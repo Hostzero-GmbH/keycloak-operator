@@ -248,7 +248,12 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 }
 
 func (r *KeycloakIdentityProviderReconciler) getKeycloakClientAndRealm(ctx context.Context, idp *keycloakv1beta1.KeycloakIdentityProvider) (*keycloak.Client, string, error) {
-	return GetKeycloakClientAndRealmForIDP(ctx, r.Client, r.ClientManager, idp)
+	res, err := ResolveRealmForIDP(ctx, r.Client, r.ClientManager, idp)
+	if err != nil {
+		return nil, "", err
+	}
+	res.RecordIn(&idp.Status.Instance, &idp.Status.Realm)
+	return res.Client, res.RealmName, nil
 }
 
 type organizationRealmMismatchError struct {

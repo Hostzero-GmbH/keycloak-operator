@@ -909,6 +909,7 @@ func (r *KeycloakAuthenticationFlowReconciler) getKeycloakClientAndRealm(ctx con
 	if err != nil {
 		return nil, "", err
 	}
+	res.RecordIn(&flow.Status.Instance, &flow.Status.Realm)
 	return res.Client, res.RealmName, nil
 }
 

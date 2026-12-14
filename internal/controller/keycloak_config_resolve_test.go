@@ -145,36 +145,48 @@ func TestResolveRealm(t *testing.T) {
 		wantRealmName    string
 		wantVersion      string
 		wantClusterRealm bool
-		wantErr          string
+		// wantStatusRealm and wantStatusInstance are the forms reported in a
+		// resource's status; they are checked when set.
+		wantStatusRealm    keycloakv1beta1.RealmRef
+		wantStatusInstance keycloakv1beta1.InstanceRef
+		wantErr            string
 	}{
 		{
-			name:          "realmRef with instanceRef",
-			namespace:     "kc",
-			realmRef:      &keycloakv1beta1.ResourceRef{Name: "realm-ns-instance"},
-			wantRealmName: "demo1",
-			wantVersion:   "26.5.5",
+			name:               "realmRef with instanceRef",
+			wantStatusRealm:    keycloakv1beta1.RealmRef{RealmRef: "kc/realm-ns-instance"},
+			wantStatusInstance: keycloakv1beta1.InstanceRef{InstanceRef: "kc/kci"},
+			namespace:          "kc",
+			realmRef:           &keycloakv1beta1.ResourceRef{Name: "realm-ns-instance"},
+			wantRealmName:      "demo1",
+			wantVersion:        "26.5.5",
 		},
 		{
 			// Regression for issue #135.
-			name:          "realmRef with clusterInstanceRef",
-			namespace:     "demo",
-			realmRef:      &keycloakv1beta1.ResourceRef{Name: "realm-cluster-instance"},
-			wantRealmName: "demo2",
-			wantVersion:   "26.6.0",
+			name:               "realmRef with clusterInstanceRef",
+			wantStatusRealm:    keycloakv1beta1.RealmRef{RealmRef: "demo/realm-cluster-instance"},
+			wantStatusInstance: keycloakv1beta1.InstanceRef{ClusterInstanceRef: "central"},
+			namespace:          "demo",
+			realmRef:           &keycloakv1beta1.ResourceRef{Name: "realm-cluster-instance"},
+			wantRealmName:      "demo2",
+			wantVersion:        "26.6.0",
 		},
 		{
-			name:             "clusterRealmRef with instanceRef",
-			clusterRealmRef:  &keycloakv1beta1.ClusterResourceRef{Name: "crealm-ns-instance"},
-			wantRealmName:    "demo3",
-			wantVersion:      "26.5.5",
-			wantClusterRealm: true,
+			name:               "clusterRealmRef with instanceRef",
+			wantStatusRealm:    keycloakv1beta1.RealmRef{ClusterRealmRef: "crealm-ns-instance"},
+			wantStatusInstance: keycloakv1beta1.InstanceRef{InstanceRef: "kc/kci"},
+			clusterRealmRef:    &keycloakv1beta1.ClusterResourceRef{Name: "crealm-ns-instance"},
+			wantRealmName:      "demo3",
+			wantVersion:        "26.5.5",
+			wantClusterRealm:   true,
 		},
 		{
-			name:             "clusterRealmRef with clusterInstanceRef",
-			clusterRealmRef:  &keycloakv1beta1.ClusterResourceRef{Name: "crealm-cluster-instance"},
-			wantRealmName:    "demo4",
-			wantVersion:      "26.6.0",
-			wantClusterRealm: true,
+			name:               "clusterRealmRef with clusterInstanceRef",
+			wantStatusRealm:    keycloakv1beta1.RealmRef{ClusterRealmRef: "crealm-cluster-instance"},
+			wantStatusInstance: keycloakv1beta1.InstanceRef{ClusterInstanceRef: "central"},
+			clusterRealmRef:    &keycloakv1beta1.ClusterResourceRef{Name: "crealm-cluster-instance"},
+			wantRealmName:      "demo4",
+			wantVersion:        "26.6.0",
+			wantClusterRealm:   true,
 		},
 		{
 			name:             "clusterRealmRef from an allowed namespace",
@@ -256,6 +268,17 @@ func TestResolveRealm(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantStatusRealm != (keycloakv1beta1.RealmRef{}) {
+				var gotInstance *keycloakv1beta1.InstanceRef
+				var gotRealm *keycloakv1beta1.RealmRef
+				res.RecordIn(&gotInstance, &gotRealm)
+				if *gotRealm != tc.wantStatusRealm {
+					t.Errorf("status realm = %+v, want %+v", *gotRealm, tc.wantStatusRealm)
+				}
+				if *gotInstance != tc.wantStatusInstance {
+					t.Errorf("status instance = %+v, want %+v", *gotInstance, tc.wantStatusInstance)
+				}
 			}
 			if res.Client == nil {
 				t.Error("resolution returned nil Keycloak client")

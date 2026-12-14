@@ -116,11 +116,13 @@ func (r *KeycloakUserCredentialReconciler) Reconcile(ctx context.Context, req ct
 	}
 
 	// Get Keycloak client
-	kc, realmName, err := r.getKeycloakClient(ctx, user)
+	res, err := r.resolveRealm(ctx, user)
 	if err != nil {
 		RecordError(controllerName, "instance_not_ready")
 		return r.updateStatus(ctx, cred, false, "InstanceNotReady", err.Error(), "", 0)
 	}
+	res.RecordIn(&cred.Status.Instance, &cred.Status.Realm)
+	kc, realmName := res.Client, res.RealmName
 
 	// Get or create the secret
 	secret, created, err := r.ensureSecret(ctx, cred, user)
@@ -183,12 +185,8 @@ func (r *KeycloakUserCredentialReconciler) getReferencedUser(ctx context.Context
 	return user, nil
 }
 
-func (r *KeycloakUserCredentialReconciler) getKeycloakClient(ctx context.Context, user *keycloakv1beta1.KeycloakUser) (*keycloak.Client, string, error) {
-	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, user.Namespace, user.Spec.RealmRef, user.Spec.ClusterRealmRef)
-	if err != nil {
-		return nil, "", err
-	}
-	return res.Client, res.RealmName, nil
+func (r *KeycloakUserCredentialReconciler) resolveRealm(ctx context.Context, user *keycloakv1beta1.KeycloakUser) (*RealmResolution, error) {
+	return ResolveRealm(ctx, r.Client, r.ClientManager, user.Namespace, user.Spec.RealmRef, user.Spec.ClusterRealmRef)
 }
 
 func (r *KeycloakUserCredentialReconciler) ensureSecret(ctx context.Context, cred *keycloakv1beta1.KeycloakUserCredential, user *keycloakv1beta1.KeycloakUser) (*corev1.Secret, bool, error) {

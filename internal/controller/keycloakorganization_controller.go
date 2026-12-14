@@ -226,6 +226,7 @@ func (r *KeycloakOrganizationReconciler) getKeycloakClientRealmAndVersion(ctx co
 	if err != nil {
 		return nil, "", "", err
 	}
+	res.RecordIn(&org.Status.Instance, &org.Status.Realm)
 	return res.Client, res.RealmName, res.Version, nil
 }
 

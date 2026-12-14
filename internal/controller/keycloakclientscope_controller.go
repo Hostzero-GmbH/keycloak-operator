@@ -159,6 +159,7 @@ func (r *KeycloakClientScopeReconciler) getKeycloakClientAndRealm(ctx context.Co
 	if err != nil {
 		return nil, "", err
 	}
+	res.RecordIn(&clientScope.Status.Instance, &clientScope.Status.Realm)
 	return res.Client, res.RealmName, nil
 }
 

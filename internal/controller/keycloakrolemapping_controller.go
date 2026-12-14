@@ -197,12 +197,13 @@ func (r *KeycloakRoleMappingReconciler) resolveSubject(ctx context.Context, mapp
 			return "user", "", "", nil, fmt.Errorf("user %s is not ready", user.Name)
 		}
 
-		kc, realmName, err := r.getKeycloakClientFromUser(ctx, user)
+		res, err := ResolveRealm(ctx, r.Client, r.ClientManager, user.Namespace, user.Spec.RealmRef, user.Spec.ClusterRealmRef)
 		if err != nil {
 			return "user", "", "", nil, err
 		}
+		res.RecordIn(&mapping.Status.Instance, &mapping.Status.Realm)
 
-		return "user", user.Status.UserID, realmName, kc, nil
+		return "user", user.Status.UserID, res.RealmName, res.Client, nil
 	}
 
 	if mapping.Spec.Subject.GroupRef != nil {
@@ -214,12 +215,13 @@ func (r *KeycloakRoleMappingReconciler) resolveSubject(ctx context.Context, mapp
 			return "group", "", "", nil, fmt.Errorf("group %s is not ready", group.Name)
 		}
 
-		kc, realmName, err := r.getKeycloakClientFromGroup(ctx, group)
+		res, err := r.resolveRealmFromGroup(ctx, group)
 		if err != nil {
 			return "group", "", "", nil, err
 		}
+		res.RecordIn(&mapping.Status.Instance, &mapping.Status.Realm)
 
-		return "group", group.Status.GroupID, realmName, kc, nil
+		return "group", group.Status.GroupID, res.RealmName, res.Client, nil
 	}
 
 	if group := mapping.Spec.Subject.ExistingGroup; group != nil {
@@ -227,6 +229,7 @@ func (r *KeycloakRoleMappingReconciler) resolveSubject(ctx context.Context, mapp
 		if err != nil {
 			return "group", "", "", nil, err
 		}
+		res.RecordIn(&mapping.Status.Instance, &mapping.Status.Realm)
 		groupID, err := findExistingGroupID(ctx, res.Client, res.RealmName, group.Path)
 		if err != nil {
 			return "group", "", "", nil, err
@@ -361,27 +364,15 @@ func (r *KeycloakRoleMappingReconciler) getClient(ctx context.Context, mapping *
 	return client, nil
 }
 
-func (r *KeycloakRoleMappingReconciler) getKeycloakClientFromUser(ctx context.Context, user *keycloakv1beta1.KeycloakUser) (*keycloak.Client, string, error) {
-	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, user.Namespace, user.Spec.RealmRef, user.Spec.ClusterRealmRef)
-	if err != nil {
-		return nil, "", err
-	}
-	return res.Client, res.RealmName, nil
-}
-
-func (r *KeycloakRoleMappingReconciler) getKeycloakClientFromGroup(ctx context.Context, group *keycloakv1beta1.KeycloakGroup) (*keycloak.Client, string, error) {
+func (r *KeycloakRoleMappingReconciler) resolveRealmFromGroup(ctx context.Context, group *keycloakv1beta1.KeycloakGroup) (*RealmResolution, error) {
 	// A nested group carries no realm ref of its own; the realm is held by the
 	// root of its parent chain.
 	owner, err := resolveGroupRealmOwner(ctx, r.Client, group)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
-	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, owner.Namespace, owner.Spec.RealmRef, owner.Spec.ClusterRealmRef)
-	if err != nil {
-		return nil, "", err
-	}
-	return res.Client, res.RealmName, nil
+	return ResolveRealm(ctx, r.Client, r.ClientManager, owner.Namespace, owner.Spec.RealmRef, owner.Spec.ClusterRealmRef)
 }
 
 func (r *KeycloakRoleMappingReconciler) resolveServiceAccountSubject(ctx context.Context, mapping *keycloakv1beta1.KeycloakRoleMapping) (*keycloakv1beta1.KeycloakClient, *keycloak.Client, string, error) {
@@ -394,20 +385,13 @@ func (r *KeycloakRoleMappingReconciler) resolveServiceAccountSubject(ctx context
 		return nil, nil, "", fmt.Errorf("client %s is not ready", client.Name)
 	}
 
-	kc, realmName, err := r.getKeycloakRealmFromClient(ctx, client)
+	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, client.Namespace, client.Spec.RealmRef, client.Spec.ClusterRealmRef)
 	if err != nil {
 		return nil, nil, "", err
 	}
+	res.RecordIn(&mapping.Status.Instance, &mapping.Status.Realm)
 
-	return client, kc, realmName, nil
-}
-
-func (r *KeycloakRoleMappingReconciler) getKeycloakRealmFromClient(ctx context.Context, client *keycloakv1beta1.KeycloakClient) (*keycloak.Client, string, error) {
-	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, client.Namespace, client.Spec.RealmRef, client.Spec.ClusterRealmRef)
-	if err != nil {
-		return nil, "", err
-	}
-	return res.Client, res.RealmName, nil
+	return client, res.Client, res.RealmName, nil
 }
 
 func (r *KeycloakRoleMappingReconciler) removeRoleMapping(ctx context.Context, mapping *keycloakv1beta1.KeycloakRoleMapping) error {

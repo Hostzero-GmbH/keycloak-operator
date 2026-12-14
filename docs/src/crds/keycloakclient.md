@@ -50,9 +50,9 @@ status:
   resourcePath: "/admin/realms/my-realm/clients/12345678-..."
   message: "Client synchronized successfully"
   instance:
-    instanceRef: my-keycloak
+    instanceRef: keycloak/my-keycloak   # <namespace>/<name>
   realm:
-    realmRef: my-realm
+    realmRef: keycloak/my-realm   # <namespace>/<name>
   conditions:
     - type: Ready
       status: "True"
