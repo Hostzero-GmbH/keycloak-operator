@@ -149,8 +149,13 @@ func (r *KeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	// forces the full PUT.
 	desiredHash := definitionHash(definition)
 
-	// Check if realm exists
+	// Check if realm exists. Only a 404 says it does not; any other error leaves
+	// that open, and the realm is not created on a guess.
 	currentRaw, err := kc.GetRealmRaw(ctx, realmName)
+	if err != nil && !keycloak.IsNotFound(err) {
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, realm, false, LookupFailedReason, fmt.Sprintf("Failed to look up realm: %v", err), instanceRef)
+	}
 	if err != nil {
 		// Realm doesn't exist, create it
 		log.Info("creating realm", "realm", realmName)

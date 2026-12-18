@@ -114,6 +114,12 @@ func (r *KeycloakRequiredActionReconciler) Reconcile(ctx context.Context, req ct
 
 	// Check if the required action already exists
 	existing, err := kc.GetRequiredAction(ctx, realmName, alias)
+	if err != nil && !keycloak.IsNotFound(err) {
+		// Only a 404 says the required action is not registered; it is not
+		// registered on a guess.
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, ra, false, LookupFailedReason, fmt.Sprintf("Failed to look up required action: %v", err), "")
+	}
 
 	if err != nil || existing == nil {
 		// Required action doesn't exist -- register it first, then update

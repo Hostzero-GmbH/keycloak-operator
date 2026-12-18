@@ -187,7 +187,7 @@ func (r *KeycloakComponentReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	})
 	if err != nil {
 		RecordError(controllerName, "component_lookup_error")
-		return r.updateStatus(ctx, component, false, "LookupFailed", err.Error(), "", componentDef.Name, componentDef.ProviderType)
+		return r.updateStatus(ctx, component, false, LookupFailedReason, err.Error(), "", componentDef.Name, componentDef.ProviderType)
 	}
 
 	desiredHash := definitionHash(definition)

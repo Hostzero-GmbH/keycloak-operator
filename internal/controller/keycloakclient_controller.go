@@ -181,8 +181,13 @@ func (r *KeycloakClientReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return r.updateStatus(ctx, kcClient, false, "FlowAliasResolutionFailed", fmt.Sprintf("Failed to resolve flow alias: %v", err), "", instanceRef, realmRef)
 	}
 
-	// Check if client exists
+	// Check if client exists. Only an empty listing says it does not; a failed
+	// listing leaves that open, and the client is not created on a guess.
 	existingClient, err := kc.GetClientByClientID(ctx, realmName, clientDef.ClientID)
+	if err != nil && !keycloak.IsNotFound(err) {
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, kcClient, false, LookupFailedReason, fmt.Sprintf("Failed to look up client: %v", err), "", instanceRef, realmRef)
+	}
 
 	var clientUUID string
 	if err != nil {

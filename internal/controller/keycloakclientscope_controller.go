@@ -116,12 +116,14 @@ func (r *KeycloakClientScopeReconciler) Reconcile(ctx context.Context, req ctrl.
 
 	// Check if client scope exists by name. The raw listing already carries
 	// the full representation, so it is kept for drift detection instead of
-	// fetching the scope a second time.
-	var scopeID string
-	var currentRaw json.RawMessage
-	if existingScopes, err := kc.GetClientScopesRaw(ctx, realmName); err == nil {
-		scopeID, currentRaw = findRawByName(existingScopes, scopeDef.Name)
+	// fetching the scope a second time. Only a listing that succeeded and holds
+	// no such name says the scope does not exist; it is not created on a guess.
+	existingScopes, err := kc.GetClientScopesRaw(ctx, realmName)
+	if err != nil {
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, clientScope, false, LookupFailedReason, fmt.Sprintf("Failed to list client scopes: %v", err), "")
 	}
+	scopeID, currentRaw := findRawByName(existingScopes, scopeDef.Name)
 
 	if scopeID == "" {
 		// Client scope doesn't exist, create it

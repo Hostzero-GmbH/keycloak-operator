@@ -126,20 +126,19 @@ func (r *KeycloakProtocolMapperReconciler) Reconcile(ctx context.Context, req ct
 
 	// Find existing mapper by name. The raw listing already carries the full
 	// representation, so it is kept for drift detection instead of fetching the
-	// mapper a second time.
-	var mapperID string
-	var currentRaw json.RawMessage
+	// mapper a second time. Only a listing that succeeded and holds no such name
+	// says the mapper does not exist; it is not created on a guess.
+	var existingMappers []json.RawMessage
 	if parentType == "client" {
-		existingMappers, err := kc.GetClientProtocolMappersRaw(ctx, realmName, parentID)
-		if err == nil {
-			mapperID, currentRaw = findRawByName(existingMappers, mapperName)
-		}
+		existingMappers, err = kc.GetClientProtocolMappersRaw(ctx, realmName, parentID)
 	} else {
-		existingMappers, err := kc.GetClientScopeProtocolMappersRaw(ctx, realmName, parentID)
-		if err == nil {
-			mapperID, currentRaw = findRawByName(existingMappers, mapperName)
-		}
+		existingMappers, err = kc.GetClientScopeProtocolMappersRaw(ctx, realmName, parentID)
 	}
+	if err != nil {
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, mapper, false, LookupFailedReason, fmt.Sprintf("Failed to list protocol mappers: %v", err), "", "", parentType, parentID)
+	}
+	mapperID, currentRaw := findRawByName(existingMappers, mapperName)
 
 	if mapperID == "" {
 		// Create mapper

@@ -545,6 +545,39 @@ func TestIsNotFound(t *testing.T) {
 	assert.False(t, IsNotFound(nil))
 }
 
+// TestGetClientByClientID_NotFound checks that only an empty listing is
+// reported as not found: a listing that failed says nothing about the client,
+// and a caller that took it for "absent" would try to create a client that may
+// well exist.
+func TestGetClientByClientID_NotFound(t *testing.T) {
+	failList := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/realms/master/protocol/openid-connect/token", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"test","expires_in":300,"token_type":"Bearer"}`))
+	})
+	mux.HandleFunc("/admin/realms/my-realm/clients", func(w http.ResponseWriter, _ *http.Request) {
+		if failList {
+			http.Error(w, "no available server", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c := newTestClient(t, srv.URL)
+	_, err := c.GetClientByClientID(context.Background(), "my-realm", "app")
+	require.Error(t, err)
+	assert.True(t, IsNotFound(err), "an empty listing means the client does not exist")
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	failList = true
+	_, err = c.GetClientByClientID(context.Background(), "my-realm", "app")
+	require.Error(t, err)
+	assert.False(t, IsNotFound(err), "a failed listing is not a missing client")
+}
+
 // TestGetGroupByPath_PathEscaping verifies that each path segment is escaped
 // individually while the separators between nested groups are preserved.
 func TestGetGroupByPath_PathEscaping(t *testing.T) {

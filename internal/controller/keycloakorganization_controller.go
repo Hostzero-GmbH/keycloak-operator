@@ -120,19 +120,20 @@ func (r *KeycloakOrganizationReconciler) Reconcile(ctx context.Context, req ctrl
 	// named in the status instead.
 	definition, ignoredKeys := stripIgnoredOrganizationKeys(setFieldInDefinition(org.Spec.Definition.Raw, "name", orgName))
 
-	// Check if organization exists by name
+	// Check if organization exists by name. Only a listing that succeeded and
+	// holds no such name says it does not; the organization is not created on a
+	// guess. (The first organization of a realm is an empty listing, not an
+	// error.)
 	existingOrgs, err := kc.GetOrganizations(ctx, realmName)
 	if err != nil {
-		log.Error(err, "failed to list organizations", "realm", realmName)
-		// Don't fail - might be first organization or organizations not enabled
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, org, false, LookupFailedReason, fmt.Sprintf("Failed to list organizations: %v", err), "")
 	}
 	var existingOrg *keycloak.OrganizationRepresentation
-	if err == nil {
-		for i := range existingOrgs {
-			if existingOrgs[i].Name == orgName {
-				existingOrg = &existingOrgs[i]
-				break
-			}
+	for i := range existingOrgs {
+		if existingOrgs[i].Name == orgName {
+			existingOrg = &existingOrgs[i]
+			break
 		}
 	}
 
