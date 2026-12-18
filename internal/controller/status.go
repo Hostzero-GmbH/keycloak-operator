@@ -12,6 +12,13 @@ import (
 
 const ReadyConditionType = "Ready"
 
+// LookupFailedReason is the status reason when the operator could not find out
+// whether an object exists in Keycloak, for example because Keycloak was
+// restarting or the ingress answered 503. The reconcile retries without
+// creating anything: only a lookup that positively finds nothing (a 404, or an
+// empty result of a listing that succeeded) leads to a create.
+const LookupFailedReason = "LookupFailed"
+
 // setReadyCondition adds or updates the "Ready" condition in the supplied slice,
 // preserving LastTransitionTime while the condition status does not flip.
 //

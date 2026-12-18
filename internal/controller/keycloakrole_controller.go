@@ -127,6 +127,11 @@ func (r *KeycloakRoleReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	var roleID string
 	currentRaw, err := getRaw()
+	if err != nil && !keycloak.IsNotFound(err) {
+		// Only a 404 says the role does not exist; the role is not created on a guess.
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, role, false, LookupFailedReason, fmt.Sprintf("Failed to look up role: %v", err), "", "", isClientRole, clientUUID)
+	}
 	if err != nil || currentRaw == nil {
 		log.Info("creating role", "name", roleName, "realm", realmName, "clientRole", isClientRole)
 		roleID, err = create()

@@ -165,9 +165,15 @@ func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		"username": username,
 		"exact":    "true",
 	})
+	if err != nil {
+		// Only an empty listing says the user does not exist; the user is not
+		// created on a guess.
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, user, false, LookupFailedReason, fmt.Sprintf("Failed to look up user: %v", err), "", false, "")
+	}
 
 	var userID string
-	if err != nil || len(existingUsers) == 0 {
+	if len(existingUsers) == 0 {
 		// User doesn't exist, create it
 		log.Info("creating user", "username", username, "realm", realmName)
 		userID, err = kc.CreateUser(ctx, realmName, userCreateBody(definition, user.Spec.InitialRequiredActions))

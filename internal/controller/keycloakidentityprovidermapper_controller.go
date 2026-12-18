@@ -115,16 +115,20 @@ func (r *KeycloakIdentityProviderMapperReconciler) Reconcile(ctx context.Context
 		mapperID       string
 		existingMapper *keycloak.IdentityProviderMapperRepresentation
 	)
+	// Only a listing that succeeded and holds no such name says the mapper does
+	// not exist; it is not created on a guess.
 	existingMappers, err := kc.GetIdentityProviderMappers(ctx, realmName, alias)
-	if err == nil {
-		for i := range existingMappers {
-			if existingMappers[i].Name != nil && *existingMappers[i].Name == mapperName {
-				if existingMappers[i].ID != nil {
-					mapperID = *existingMappers[i].ID
-				}
-				existingMapper = &existingMappers[i]
-				break
+	if err != nil {
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, mapper, false, LookupFailedReason, fmt.Sprintf("Failed to list identity provider mappers: %v", err), "", "", alias)
+	}
+	for i := range existingMappers {
+		if existingMappers[i].Name != nil && *existingMappers[i].Name == mapperName {
+			if existingMappers[i].ID != nil {
+				mapperID = *existingMappers[i].ID
 			}
+			existingMapper = &existingMappers[i]
+			break
 		}
 	}
 

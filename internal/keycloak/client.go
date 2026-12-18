@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -199,10 +200,21 @@ func (c *Client) request(ctx context.Context) (*resty.Request, error) {
 // Generic CRUD Operations
 // ============================================================================
 
-// IsNotFound reports whether err is an HTTP 404 returned by one of the generic
-// CRUD helpers, whose errors start with the response status ("404 Not Found: …").
+// ErrNotFound is wrapped by lookups that search a list (such as
+// GetClientByClientID) when the list was read but holds no match. Test it with
+// IsNotFound, which also recognises a 404 from the generic CRUD helpers.
+var ErrNotFound = errors.New("not found")
+
+// IsNotFound reports whether err says that Keycloak positively has no such
+// object: an HTTP 404 returned by one of the generic CRUD helpers, whose errors
+// start with the response status ("404 Not Found: …"), or an error wrapping
+// ErrNotFound. Any other error (a 5xx, a timeout, a refused connection) means
+// the lookup failed and says nothing about whether the object exists.
 func IsNotFound(err error) bool {
-	return err != nil && strings.HasPrefix(err.Error(), "404")
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, ErrNotFound) || strings.HasPrefix(err.Error(), "404")
 }
 
 // Create creates a resource and returns its ID (from Location header)
@@ -505,14 +517,15 @@ func (c *Client) GetClients(ctx context.Context, realmName string, params map[st
 	return listAll[ClientRepresentation](ctx, c, "/admin/realms/"+url.PathEscape(realmName)+"/clients", params)
 }
 
-// GetClientByClientID finds a client by its clientId field
+// GetClientByClientID finds a client by its clientId field. When the realm has
+// no such client the error wraps ErrNotFound; any other error is a failed lookup.
 func (c *Client) GetClientByClientID(ctx context.Context, realmName, clientID string) (*ClientRepresentation, error) {
 	clients, err := c.GetClients(ctx, realmName, map[string]string{"clientId": clientID})
 	if err != nil {
 		return nil, err
 	}
 	if len(clients) == 0 {
-		return nil, fmt.Errorf("client not found: %s", clientID)
+		return nil, fmt.Errorf("client %s: %w", clientID, ErrNotFound)
 	}
 	return &clients[0], nil
 }

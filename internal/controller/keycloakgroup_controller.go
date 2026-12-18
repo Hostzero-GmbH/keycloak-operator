@@ -134,24 +134,25 @@ func (r *KeycloakGroupReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	// Check if group exists by name. When a parent is set, scope the lookup to
 	// the parent's children — Keycloak 23+ no longer inlines subGroups in the
 	// realm-wide /groups response, so we cannot rely on a recursive walk.
-	var existingGroup *keycloak.GroupRepresentation
+	// Only a listing that succeeded and holds no such name says the group does
+	// not exist; it is not created on a guess.
+	var candidates []keycloak.GroupRepresentation
 	if parentGroupID != "" {
-		children, err := kc.GetGroupChildren(ctx, realmName, parentGroupID, map[string]string{
+		candidates, err = kc.GetGroupChildren(ctx, realmName, parentGroupID, map[string]string{
 			"search": groupDef.Name,
 			"exact":  "true",
 		})
-		if err == nil {
-			existingGroup = findTopLevelGroupByName(children, groupDef.Name)
-		}
 	} else {
-		existingGroups, err := kc.GetGroups(ctx, realmName, map[string]string{
+		candidates, err = kc.GetGroups(ctx, realmName, map[string]string{
 			"search": groupDef.Name,
 			"exact":  "true",
 		})
-		if err == nil {
-			existingGroup = findTopLevelGroupByName(existingGroups, groupDef.Name)
-		}
 	}
+	if err != nil {
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, group, false, LookupFailedReason, fmt.Sprintf("Failed to look up group: %v", err), "")
+	}
+	existingGroup := findTopLevelGroupByName(candidates, groupDef.Name)
 
 	var groupID string
 	if existingGroup == nil {

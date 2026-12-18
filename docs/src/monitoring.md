@@ -48,6 +48,7 @@ The `error_type` label can have the following values:
 - `realm_not_ready` - Referenced KeycloakRealm is not ready
 - `invalid_definition` - Invalid resource definition (JSON parsing failed)
 - `keycloak_api_error` - Keycloak API call failed
+- `lookup_error` - Could not find out whether the object exists in Keycloak (the lookup failed); nothing is created and the reconcile is retried
 - `secret_sync_error` - Failed to synchronize client secret
 
 ## Monitoring Recommendations

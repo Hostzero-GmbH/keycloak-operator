@@ -162,6 +162,12 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 
 	// Check if identity provider exists by alias
 	existingIdp, err := kc.GetIdentityProvider(ctx, realmName, alias)
+	if err != nil && !keycloak.IsNotFound(err) {
+		// Only a 404 says the identity provider does not exist; it is not
+		// created on a guess.
+		RecordError(controllerName, "lookup_error")
+		return r.updateStatus(ctx, idp, false, LookupFailedReason, fmt.Sprintf("Failed to look up identity provider: %v", err), "")
+	}
 
 	if err != nil || existingIdp == nil {
 		// Identity provider doesn't exist, create it
