@@ -352,6 +352,7 @@ kubectl get kcidp
 
 ## Notes
 
+- To hide a provider on the login page, set `config.hideOnLoginPage`. Keycloak 26 stores it as the top-level `hideOnLogin` and no longer returns the config key; the operator accounts for that. Keycloak 25 rejects a top-level `hideOnLogin`, so the config key is the spelling that works on every supported version.
 - Use `configSecretRef` to store sensitive values like `clientId` and `clientSecret` in a Kubernetes Secret (see [Config from Secret](#config-from-secret) and [Secret references](./secrets.md))
 - Use `organizationRef` to bind the identity provider to a [KeycloakOrganization](./keycloakorganization.md) (Keycloak 26+). Do not set `organizationId` or `organizationLinks` in `definition`.
 - Consider using `syncMode: IMPORT` to import users on first login

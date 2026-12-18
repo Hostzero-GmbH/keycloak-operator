@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -604,36 +605,77 @@ func mergeDefinitionConfig(definition json.RawMessage, secretData map[string]str
 // genuinely has no secret yet and our PUT must push it — leave the field intact so
 // the diff fires.
 //
-// Pace patch: paired with the new drift-detection in keycloakidentityprovider_controller.go.
+// Keycloak 26.0 moved config.hideOnLoginPage to the top-level hideOnLogin. It
+// still accepts and applies the config key, but a GET no longer returns it,
+// so a definition that sets it would differ forever and be PUT on every
+// reconcile. When current has no config key, the desired config key is
+// compared with current's hideOnLogin instead (absent means false). Keycloak
+// 25 rejects the top-level field, so the config key is the only spelling that
+// works on every supported version (#242).
 func idpDefinitionsMatch(desired, current json.RawMessage) bool {
+	keys, err := idpDriftKeys(desired, current)
+	return err == nil && len(keys) == 0
+}
+
+// idpDriftKeys names the top-level keys in which the desired identity provider
+// differs from the current one, after the rules documented on
+// idpDefinitionsMatch have been applied.
+func idpDriftKeys(desired, current json.RawMessage) ([]string, error) {
 	var desiredMap, currentMap map[string]interface{}
 	if err := json.Unmarshal(desired, &desiredMap); err != nil {
-		return false
+		return nil, err
 	}
 	if err := json.Unmarshal(current, &currentMap); err != nil {
-		return false
+		return nil, err
 	}
+
+	dCfg, _ := desiredMap["config"].(map[string]interface{})
+	cCfg, _ := currentMap["config"].(map[string]interface{})
 
 	// If Keycloak masked clientSecret in the current state, drop it from both
 	// sides so the unobservable value doesn't cause false drift.
-	if cCfg, ok := currentMap["config"].(map[string]interface{}); ok {
-		if cs, ok := cCfg["clientSecret"].(string); ok && cs == "**********" {
-			delete(cCfg, "clientSecret")
-			if dCfg, ok := desiredMap["config"].(map[string]interface{}); ok {
-				delete(dCfg, "clientSecret")
+	if cs, ok := cCfg["clientSecret"].(string); ok && cs == "**********" {
+		delete(cCfg, "clientSecret")
+		delete(dCfg, "clientSecret")
+	}
+
+	// config.hideOnLoginPage, stored by Keycloak 26+ as hideOnLogin.
+	if want, declared := dCfg["hideOnLoginPage"]; declared {
+		if _, returned := cCfg["hideOnLoginPage"]; !returned {
+			stored, _ := currentMap["hideOnLogin"].(bool)
+			if wantBool, ok := configBool(want); ok && wantBool == stored {
+				delete(dCfg, "hideOnLoginPage")
 			}
 		}
 	}
 
 	desiredJSON, err := json.Marshal(desiredMap)
 	if err != nil {
-		return false
+		return nil, err
 	}
 	currentJSON, err := json.Marshal(currentMap)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	return definitionsMatch(desiredJSON, currentJSON)
+	return definitionDriftKeys(desiredJSON, currentJSON)
+}
+
+// configBool reads a boolean from an identity provider config value, which is
+// a string in Keycloak's representation ("true"/"false") but may be written as
+// a YAML boolean in a manifest.
+func configBool(v interface{}) (bool, bool) {
+	switch val := v.(type) {
+	case bool:
+		return val, true
+	case string:
+		switch strings.ToLower(val) {
+		case "true":
+			return true, true
+		case "false", "":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 // realmDefinitionsMatch compares two RealmRepresentations for drift-detection,
