@@ -66,8 +66,8 @@ func (r *KeycloakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			// Delete user from Keycloak unless preserve annotation is set
 			if ShouldPreserveResource(user) {
 				log.Info("preserving user in Keycloak due to annotation", "annotation", PreserveResourceAnnotation)
-			} else if err := r.deleteUser(ctx, user); err != nil {
-				log.Error(err, "failed to delete user from Keycloak")
+			} else if err := r.deleteUser(ctx, user); !cleanupDone(ctx, controllerName, err) {
+				return r.updateStatus(ctx, user, false, DeleteFailedReason, fmt.Sprintf("Failed to delete user: %v", err), "", user.Status.IsServiceAccount, user.Status.ClientID)
 			}
 
 			controllerutil.RemoveFinalizer(user, FinalizerName)
@@ -243,18 +243,18 @@ func (r *KeycloakUserReconciler) getKeycloakClientAndRealm(ctx context.Context, 
 
 func (r *KeycloakUserReconciler) deleteUser(ctx context.Context, user *keycloakv1beta1.KeycloakUser) error {
 	// Service account users are managed by the client, don't delete them
-	if user.Status.IsServiceAccount {
+	if user.Status.IsServiceAccount || user.Spec.ClientRef != nil {
 		log.FromContext(ctx).Info("skipping deletion of service account user - managed by client", "userID", user.Status.UserID)
 		return nil
+	}
+
+	if user.Status.UserID == "" {
+		return nil // No user ID stored, nothing to delete
 	}
 
 	kc, realmName, err := r.getKeycloakClientAndRealm(ctx, user)
 	if err != nil {
 		return err
-	}
-
-	if user.Status.UserID == "" {
-		return nil // No user ID stored, nothing to delete
 	}
 
 	return kc.DeleteUser(ctx, realmName, user.Status.UserID)

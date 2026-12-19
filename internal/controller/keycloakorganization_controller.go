@@ -65,8 +65,8 @@ func (r *KeycloakOrganizationReconciler) Reconcile(ctx context.Context, req ctrl
 			// Delete organization from Keycloak unless preserve annotation is set
 			if ShouldPreserveResource(org) {
 				log.Info("preserving organization in Keycloak due to annotation", "annotation", PreserveResourceAnnotation)
-			} else if err := r.deleteOrganization(ctx, org); err != nil {
-				log.Error(err, "failed to delete organization from Keycloak")
+			} else if err := r.deleteOrganization(ctx, org); !cleanupDone(ctx, controllerName, err) {
+				return r.updateStatus(ctx, org, false, DeleteFailedReason, fmt.Sprintf("Failed to delete organization: %v", err), "")
 			}
 
 			controllerutil.RemoveFinalizer(org, FinalizerName)
@@ -232,13 +232,13 @@ func (r *KeycloakOrganizationReconciler) getKeycloakClientRealmAndVersion(ctx co
 }
 
 func (r *KeycloakOrganizationReconciler) deleteOrganization(ctx context.Context, org *keycloakv1beta1.KeycloakOrganization) error {
+	if org.Status.OrganizationID == "" {
+		return nil // No organization ID stored, nothing to delete
+	}
+
 	kc, realmName, _, err := r.getKeycloakClientRealmAndVersion(ctx, org)
 	if err != nil {
 		return err
-	}
-
-	if org.Status.OrganizationID == "" {
-		return nil // No organization ID stored, nothing to delete
 	}
 
 	return kc.DeleteOrganization(ctx, realmName, org.Status.OrganizationID)

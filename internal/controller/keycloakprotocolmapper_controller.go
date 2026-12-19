@@ -63,8 +63,8 @@ func (r *KeycloakProtocolMapperReconciler) Reconcile(ctx context.Context, req ct
 			// Delete protocol mapper from Keycloak unless preserve annotation is set
 			if ShouldPreserveResource(mapper) {
 				log.Info("preserving protocol mapper in Keycloak due to annotation", "annotation", PreserveResourceAnnotation)
-			} else if err := r.deleteMapper(ctx, mapper); err != nil {
-				log.Error(err, "failed to delete protocol mapper from Keycloak")
+			} else if err := r.deleteMapper(ctx, mapper); !cleanupDone(ctx, controllerName, err) {
+				return r.updateStatus(ctx, mapper, false, DeleteFailedReason, fmt.Sprintf("Failed to delete protocol mapper: %v", err), "", "", "", "")
 			}
 
 			controllerutil.RemoveFinalizer(mapper, FinalizerName)
@@ -281,10 +281,12 @@ func (r *KeycloakProtocolMapperReconciler) updateStatus(ctx context.Context, map
 	mapper.Status.Ready = ready
 	mapper.Status.Status = status
 	mapper.Status.Message = message
-	mapper.Status.MapperID = mapperID
-	mapper.Status.MapperName = mapperName
-	mapper.Status.ParentType = parentType
-	mapper.Status.ParentID = parentID
+	if mapperID != "" {
+		mapper.Status.MapperID = mapperID
+		mapper.Status.MapperName = mapperName
+		mapper.Status.ParentType = parentType
+		mapper.Status.ParentID = parentID
+	}
 
 	if ready {
 		mapper.Status.ObservedGeneration = mapper.Generation

@@ -569,6 +569,10 @@ func (c *Client) RegenerateClientSecret(ctx context.Context, realmName, clientID
 func (c *Client) GetClientServiceAccount(ctx context.Context, realmName, clientID string) (*UserRepresentation, error) {
 	var user UserRepresentation
 	if err := c.Get(ctx, "/admin/realms/"+url.PathEscape(realmName)+"/clients/"+url.PathEscape(clientID)+"/service-account-user", &user); err != nil {
+		// Keycloak answers 400, not 404, when the client has no service account.
+		if IsNotFound(err) || strings.HasPrefix(err.Error(), "400") {
+			return nil, fmt.Errorf("service account %w: %s", ErrNotFound, err)
+		}
 		return nil, err
 	}
 	return &user, nil

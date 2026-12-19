@@ -73,8 +73,8 @@ func (r *KeycloakIdentityProviderReconciler) Reconcile(ctx context.Context, req 
 						log.Error(cleanupErr, "failed to clean up token-exchange policy")
 					}
 				}
-				if err := r.deleteIdentityProvider(ctx, idp); err != nil {
-					log.Error(err, "failed to delete identity provider from Keycloak")
+				if err := r.deleteIdentityProvider(ctx, idp); !cleanupDone(ctx, controllerName, err) {
+					return r.updateStatus(ctx, idp, false, DeleteFailedReason, fmt.Sprintf("Failed to delete identity provider: %v", err), "")
 				}
 			}
 

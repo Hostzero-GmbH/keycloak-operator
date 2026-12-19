@@ -59,8 +59,8 @@ func (r *KeycloakRoleReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			// Delete role from Keycloak unless preserve annotation is set
 			if ShouldPreserveResource(role) {
 				log.Info("preserving role in Keycloak due to annotation", "annotation", PreserveResourceAnnotation)
-			} else if err := r.deleteRole(ctx, role); err != nil {
-				log.Error(err, "failed to delete role from Keycloak")
+			} else if err := r.deleteRole(ctx, role); !cleanupDone(ctx, controllerName, err) {
+				return r.updateStatus(ctx, role, false, DeleteFailedReason, fmt.Sprintf("Failed to delete role: %v", err), "", "", false, "")
 			}
 
 			controllerutil.RemoveFinalizer(role, FinalizerName)
@@ -343,13 +343,13 @@ func (r *KeycloakRoleReconciler) getKeycloakClientAndRealmFromClient(ctx context
 }
 
 func (r *KeycloakRoleReconciler) deleteRole(ctx context.Context, role *keycloakv1beta1.KeycloakRole) error {
+	if role.Status.RoleName == "" {
+		return nil // No role name stored, nothing to delete
+	}
+
 	kc, realmName, _, err := r.getKeycloakClientAndRealm(ctx, role)
 	if err != nil {
 		return err
-	}
-
-	if role.Status.RoleName == "" {
-		return nil // No role name stored, nothing to delete
 	}
 
 	if role.Status.IsClientRole && role.Status.ClientID != "" {
@@ -362,10 +362,12 @@ func (r *KeycloakRoleReconciler) updateStatus(ctx context.Context, role *keycloa
 	role.Status.Ready = ready
 	role.Status.Status = status
 	role.Status.Message = message
-	role.Status.RoleID = roleID
-	role.Status.RoleName = roleName
-	role.Status.IsClientRole = isClientRole
-	role.Status.ClientID = clientID
+	if roleName != "" {
+		role.Status.RoleID = roleID
+		role.Status.RoleName = roleName
+		role.Status.IsClientRole = isClientRole
+		role.Status.ClientID = clientID
+	}
 
 	if ready {
 		role.Status.ObservedGeneration = role.Generation

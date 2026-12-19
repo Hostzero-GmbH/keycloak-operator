@@ -65,9 +65,8 @@ func (r *KeycloakRealmReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			// Delete realm from Keycloak unless preserve annotation is set
 			if ShouldPreserveResource(realm) {
 				log.Info("preserving realm in Keycloak due to annotation", "annotation", PreserveResourceAnnotation)
-			} else if err := r.deleteRealm(ctx, realm); err != nil {
-				log.Error(err, "failed to delete realm from Keycloak")
-				// Continue with finalizer removal even on error
+			} else if err := r.deleteRealm(ctx, realm); !cleanupDone(ctx, controllerName, err) {
+				return r.updateStatus(ctx, realm, false, DeleteFailedReason, fmt.Sprintf("Failed to delete realm: %v", err), realm.Status.Instance)
 			}
 
 			// Remove finalizer

@@ -59,8 +59,8 @@ func (r *KeycloakIdentityProviderMapperReconciler) Reconcile(ctx context.Context
 		if controllerutil.ContainsFinalizer(mapper, FinalizerName) {
 			if ShouldPreserveResource(mapper) {
 				log.Info("preserving identity provider mapper in Keycloak due to annotation", "annotation", PreserveResourceAnnotation)
-			} else if err := r.deleteMapper(ctx, mapper); err != nil {
-				log.Error(err, "failed to delete identity provider mapper from Keycloak")
+			} else if err := r.deleteMapper(ctx, mapper); !cleanupDone(ctx, controllerName, err) {
+				return r.updateStatus(ctx, mapper, false, DeleteFailedReason, fmt.Sprintf("Failed to delete identity provider mapper: %v", err), "", "", mapper.Status.IdentityProviderAlias)
 			}
 
 			controllerutil.RemoveFinalizer(mapper, FinalizerName)
@@ -245,8 +245,10 @@ func (r *KeycloakIdentityProviderMapperReconciler) updateStatus(ctx context.Cont
 	mapper.Status.Ready = ready
 	mapper.Status.Status = status
 	mapper.Status.Message = message
-	mapper.Status.MapperID = mapperID
-	mapper.Status.MapperName = mapperName
+	if mapperID != "" {
+		mapper.Status.MapperID = mapperID
+		mapper.Status.MapperName = mapperName
+	}
 	mapper.Status.IdentityProviderAlias = alias
 
 	if ready {
