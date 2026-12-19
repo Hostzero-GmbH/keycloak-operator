@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -374,11 +375,14 @@ func namespaceAllowed(allowed *[]string, namespace string) bool {
 	return allowed == nil || slices.Contains(*allowed, namespace)
 }
 
+// errNotAllowed marks a reference that spec.allowedNamespaces rejects.
+var errNotAllowed = errors.New("not allowed")
+
 // checkClusterInstanceAccess rejects a reference from namespace to a
 // ClusterKeycloakInstance whose spec.allowedNamespaces does not list it.
 func checkClusterInstanceAccess(instance *keycloakv1beta1.ClusterKeycloakInstance, namespace string) error {
 	if !namespaceAllowed(instance.Spec.AllowedNamespaces, namespace) {
-		return fmt.Errorf("namespace %s is not allowed to reference ClusterKeycloakInstance %s (spec.allowedNamespaces)", namespace, instance.Name)
+		return fmt.Errorf("namespace %s is %w to reference ClusterKeycloakInstance %s (spec.allowedNamespaces)", namespace, errNotAllowed, instance.Name)
 	}
 	return nil
 }
@@ -481,12 +485,12 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 		clusterRealm := &keycloakv1beta1.ClusterKeycloakRealm{}
 		if err := c.Get(ctx, types.NamespacedName{Name: clusterRealmRef.Name}, clusterRealm); err != nil {
 			if apierrors.IsNotFound(err) {
-				return nil, fmt.Errorf("ClusterKeycloakRealm %s not found", clusterRealmRef.Name)
+				return nil, fmt.Errorf("ClusterKeycloakRealm %s not found: %w", clusterRealmRef.Name, err)
 			}
 			return nil, fmt.Errorf("failed to get ClusterKeycloakRealm %s: %w", clusterRealmRef.Name, err)
 		}
 		if !namespaceAllowed(clusterRealm.Spec.AllowedNamespaces, namespace) {
-			return nil, fmt.Errorf("namespace %s is not allowed to reference ClusterKeycloakRealm %s (spec.allowedNamespaces)", namespace, clusterRealmRef.Name)
+			return nil, fmt.Errorf("namespace %s is %w to reference ClusterKeycloakRealm %s (spec.allowedNamespaces)", namespace, errNotAllowed, clusterRealmRef.Name)
 		}
 		if !clusterRealm.Status.Ready || clusterRealm.Status.RealmName == "" {
 			return nil, fmt.Errorf("ClusterKeycloakRealm %s is not ready", clusterRealmRef.Name)
@@ -520,7 +524,7 @@ func ResolveRealm(ctx context.Context, c client.Client, clientManager *keycloak.
 	realm := &keycloakv1beta1.KeycloakRealm{}
 	if err := c.Get(ctx, realmKey, realm); err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("KeycloakRealm %s not found", realmKey)
+			return nil, fmt.Errorf("KeycloakRealm %s not found: %w", realmKey, err)
 		}
 		return nil, fmt.Errorf("failed to get KeycloakRealm %s: %w", realmKey, err)
 	}

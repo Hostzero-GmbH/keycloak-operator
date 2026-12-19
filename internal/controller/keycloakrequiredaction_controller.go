@@ -59,8 +59,8 @@ func (r *KeycloakRequiredActionReconciler) Reconcile(ctx context.Context, req ct
 		if controllerutil.ContainsFinalizer(ra, FinalizerName) {
 			if ShouldPreserveResource(ra) {
 				log.Info("preserving required action in Keycloak due to annotation", "annotation", PreserveResourceAnnotation)
-			} else if err := r.deleteRequiredAction(ctx, ra); err != nil {
-				log.Error(err, "failed to delete required action from Keycloak")
+			} else if err := r.deleteRequiredAction(ctx, ra); !cleanupDone(ctx, controllerName, err) {
+				return r.updateStatus(ctx, ra, false, DeleteFailedReason, fmt.Sprintf("Failed to delete required action: %v", err), ra.Status.Alias)
 			}
 
 			controllerutil.RemoveFinalizer(ra, FinalizerName)

@@ -79,8 +79,8 @@ func (r *KeycloakComponentReconciler) Reconcile(ctx context.Context, req ctrl.Re
 			// Delete component from Keycloak unless preserve annotation is set
 			if ShouldPreserveResource(component) {
 				log.Info("preserving component in Keycloak due to annotation", "annotation", PreserveResourceAnnotation)
-			} else if err := r.deleteComponent(ctx, component); err != nil {
-				log.Error(err, "failed to delete component from Keycloak")
+			} else if err := r.deleteComponent(ctx, component); !cleanupDone(ctx, controllerName, err) {
+				return r.updateStatus(ctx, component, false, DeleteFailedReason, fmt.Sprintf("Failed to delete component: %v", err), "", component.Status.ComponentName, component.Status.ProviderType)
 			}
 
 			controllerutil.RemoveFinalizer(component, FinalizerName)
@@ -380,19 +380,27 @@ func resolveComponentRealmOwner(ctx context.Context, c client.Reader, component 
 	return nil, fmt.Errorf("parentComponentRef chain from KeycloakComponent %s/%s exceeds %d levels", component.Namespace, component.Name, maxComponentNestingDepth)
 }
 
-func (r *KeycloakComponentReconciler) getKeycloakClientAndRealm(ctx context.Context, component *keycloakv1beta1.KeycloakComponent) (*keycloak.Client, string, string, error) {
+func (r *KeycloakComponentReconciler) resolveRealm(ctx context.Context, component *keycloakv1beta1.KeycloakComponent) (*RealmResolution, error) {
 	// A sub-component names no realm of its own; it inherits the one carried by
 	// the root of its parent chain.
 	owner, err := resolveComponentRealmOwner(ctx, r.Client, component)
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
 
 	res, err := ResolveRealm(ctx, r.Client, r.ClientManager, owner.Namespace, owner.Spec.RealmRef, owner.Spec.ClusterRealmRef)
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
 	res.RecordIn(&component.Status.Instance, &component.Status.Realm)
+	return res, nil
+}
+
+func (r *KeycloakComponentReconciler) getKeycloakClientAndRealm(ctx context.Context, component *keycloakv1beta1.KeycloakComponent) (*keycloak.Client, string, string, error) {
+	res, err := r.resolveRealm(ctx, component)
+	if err != nil {
+		return nil, "", "", err
+	}
 
 	// An optional realm id may live in the realm's definition; the realm name
 	// itself is the resolved identifier from status.
@@ -431,19 +439,21 @@ func (r *KeycloakComponentReconciler) deleteComponent(ctx context.Context, compo
 		return nil
 	}
 
-	kc, realmName, _, err := r.getKeycloakClientAndRealm(ctx, component)
+	res, err := r.resolveRealm(ctx, component)
 	if err != nil {
 		return err
 	}
 
-	return kc.DeleteComponent(ctx, realmName, component.Status.ComponentID)
+	return res.Client.DeleteComponent(ctx, res.RealmName, component.Status.ComponentID)
 }
 
 func (r *KeycloakComponentReconciler) updateStatus(ctx context.Context, component *keycloakv1beta1.KeycloakComponent, ready bool, status, message, componentID, componentName, providerType string) (ctrl.Result, error) {
 	component.Status.Ready = ready
 	component.Status.Status = status
 	component.Status.Message = message
-	component.Status.ComponentID = componentID
+	if componentID != "" {
+		component.Status.ComponentID = componentID
+	}
 	component.Status.ComponentName = componentName
 	component.Status.ProviderType = providerType
 
